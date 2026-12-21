@@ -1,0 +1,102 @@
+"""Signup, login and logout endpoints."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Response
+from fastapi import status as http_status
+
+from app.api.schemas import (
+    CurrentUserResponse,
+    LoginRequest,
+    LoginResponse,
+    ProfileResponse,
+    SignupRequest,
+    SignupResponse,
+    StatusResponse,
+)
+from app.auth import service as auth_service
+from app.auth.dependencies import SESSION_COOKIE_NAME, CurrentAuth
+from app.config import Settings
+from app.db.models import User
+from app.dependencies import AppSettings, DbSession
+from app.errors import AppError
+from app.services import profiles as profile_service
+
+router = APIRouter(tags=["auth"])
+
+
+def set_session_cookie(response: Response, token: str, settings: Settings) -> None:
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=settings.session_ttl_hours * 3600,
+        httponly=True,
+        secure=settings.is_prod,
+        samesite="lax",
+        path="/",
+    )
+
+
+@router.post(
+    "/api/auth/signup", status_code=http_status.HTTP_201_CREATED, response_model=SignupResponse
+)
+async def signup(
+    payload: SignupRequest,
+    response: Response,
+    session: DbSession,
+    settings: AppSettings,
+) -> SignupResponse:
+    profile_in = payload.profile
+    user, issued = await auth_service.signup(
+        session,
+        settings,
+        email=str(payload.email),
+        password=payload.password,
+        address=profile_in.address,
+        city=profile_in.city,
+        lat=profile_in.lat,
+        lng=profile_in.lng,
+        diet=profile_in.diet,
+        allergens=profile_in.allergens,
+        default_budget_inr=profile_in.default_budget_inr,
+    )
+    set_session_cookie(response, issued.token, settings)
+    profile = await profile_service.get_profile(session, user.id)
+    return SignupResponse(
+        user_id=user.id,
+        email=user.email,
+        profile=ProfileResponse.model_validate(profile),
+    )
+
+
+@router.post("/api/auth/login", response_model=LoginResponse)
+async def login(
+    payload: LoginRequest,
+    response: Response,
+    session: DbSession,
+    settings: AppSettings,
+) -> LoginResponse:
+    user, issued = await auth_service.login(
+        session, settings, email=str(payload.email), password=payload.password
+    )
+    set_session_cookie(response, issued.token, settings)
+    return LoginResponse(user_id=user.id, email=user.email)
+
+
+@router.get("/api/auth/me", response_model=CurrentUserResponse)
+async def current_user(session: DbSession, auth: CurrentAuth) -> CurrentUserResponse:
+    user = await session.get(User, auth.user_id)
+    if user is None:
+        raise AppError("NOT_FOUND", "User not found", status_code=404)
+    return CurrentUserResponse(user_id=user.id, email=user.email)
+
+
+@router.post("/api/auth/logout", response_model=StatusResponse)
+async def logout(
+    response: Response,
+    session: DbSession,
+    auth: CurrentAuth,
+) -> StatusResponse:
+    await auth_service.logout(session, auth)
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    return StatusResponse(status="ok")

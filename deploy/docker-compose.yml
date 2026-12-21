@@ -1,0 +1,66 @@
+name: twiggy-genie
+
+# Phase 0 Compose stack: PostgreSQL and the API.
+# Caddy and the static web build join in Phase 8.
+# Run through the Makefile, or:
+#   docker compose --env-file .env --project-directory . -f deploy/docker-compose.yml up -d --build
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: twiggy
+      POSTGRES_USER: twiggy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U twiggy -d twiggy"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    security_opt:
+      - no-new-privileges:true
+    # No published ports: the database is reachable only on the Compose network.
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-dev}
+      # Inside the Compose network the database host is "db".
+      DATABASE_URL: postgresql+asyncpg://twiggy:${POSTGRES_PASSWORD}@db:5432/twiggy
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      # Loopback only for Phase 0 local checks. Caddy fronts the API in production.
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  pgdata: {}
