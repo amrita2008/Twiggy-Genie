@@ -1,0 +1,16 @@
+title = "Twiggy Genie gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Example placeholders and fake test credentials are not secrets"
+paths = [
+    '''^\.env\.example$''',
+]
+regexTarget = "line"
+regexes = [
+    '''twiggy:change-me''',
+    '''twiggy:test-password''',
+    '''twiggy:ci-test-password''',
+]

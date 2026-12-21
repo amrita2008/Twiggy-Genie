@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Quality checks (Python 3.12)
+    runs-on: ubuntu-latest
+    env:
+      APP_ENV: dev
+      DATABASE_URL: postgresql+asyncpg://twiggy:ci-test-password@127.0.0.1:5432/twiggy_test
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.12.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install dependencies from lockfile
+        run: uv sync --frozen
+
+      - name: Lint (ruff check)
+        run: uv run --frozen ruff check .
+
+      - name: Format check (ruff format --check)
+        run: uv run --frozen ruff format --check .
+
+      - name: Type check (mypy)
+        run: uv run --frozen mypy app tests
+
+      - name: Tests (pytest)
+        run: uv run --frozen pytest
+
+      - name: Dependency audit (pip-audit)
+        run: uv run --frozen pip-audit
+
+  secret-scan:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
