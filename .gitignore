@@ -1,0 +1,21 @@
+# Private project specification
+docs/Twiggy Genie — Complete Build Specification (1).md
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node
+node_modules/
+dist/
+
+# IDE
+.vscode/
+.idea/
