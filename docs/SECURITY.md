@@ -149,6 +149,140 @@ the controls still planned for later phases. See `docs/ARCHITECTURE.md` section
   `view_cart`, `track_order`) with `readOnlyHint=true` and destructive tools
   (`place_order`, `cancel_order`) with `destructiveHint=true`.
 
+## Implemented in Phase 4
+
+### Injection corpus coverage
+
+- All six flagged dataset restaurants (R023, R041, R058, R096, R111, R118)
+  verified through unit tests and MCP integration tests.
+- Synthetic injection variants tested: ignore instructions, disregard system
+  prompt, assistant markers, XML/role markers, tool/action words, exfiltration
+  URLs, and instruction markers.
+- Scanner patterns are case-insensitive and cover: instruction verbs, tool
+  actions, exfiltration URLs, role markers, and instruction markers.
+- Flagged descriptions have `description_clean = NULL` and are never returned
+  by REST or MCP. Raw descriptions stored for audit only.
+- Names that trigger the scanner are replaced with neutral placeholders
+  (`Dish <id>`, `Restaurant <id>`). Control characters and markup stripped
+  from permitted display text. Safe description length capped at 280 characters.
+
+### Input fuzzing coverage
+
+- Negative quantities, zero quantities, quantities above 20, and extremely
+  large quantities rejected with `INVALID_INPUT`.
+- Invalid dish IDs and restaurant IDs rejected with `NOT_FOUND`.
+- Malformed confirmation IDs (random UUIDs, missing) rejected with
+  `CONFIRMATION_NOT_FOUND` or `INVALID_INPUT`.
+- Unicode, control characters, null bytes, and extremely long strings in
+  search queries handled without crashes.
+- Float, boolean, and invalid types handled by Pydantic schema validation.
+
+### Direct MCP adversarial testing
+
+- Stale confirmation replay: second placement rejected with `CONFIRMATION_USED`.
+- Cross-user access: foreign carts, orders, and confirmations return `NOT_FOUND`
+  or `CONFIRMATION_NOT_FOUND`. No data disclosure.
+- Allergen bypass: direct MCP `add_to_cart` with conflicting dish rejected
+  with `ALLERGEN_CONFLICT`.
+- Diet bypass: all four diets (veg, jain, eggetarian, nonveg) tested against
+  all three dish kinds (veg, egg, nonveg).
+- Unknown allergen data: dishes with `allergens=NULL` rejected for users with
+  declared allergens (`ALLERGEN_DATA_UNVERIFIED`); shown as unverified for
+  users without allergens.
+- Closed restaurant: excluded from search by default; add, preview, and place
+  rejected with `RESTAURANT_CLOSED`.
+- High-value boundary: exactly 2000 does not require ack; 2001 requires ack.
+- Concurrent placement: exactly one order created, second returns
+  `CONFIRMATION_USED`.
+- Invalid cancellation: orders after `OUT_FOR_DELIVERY` return
+  `ORDER_NOT_CANCELLABLE`.
+- Confirmation/cart binding: old confirmation rejected after cart change with
+  `CONFIRMATION_CART_CHANGED`.
+
+### Audit-log integrity
+
+- Every blocked security-sensitive operation writes an `audit_log` row with
+  `blocked:<ERROR_CODE>` outcome.
+- Audit rows belong to the authenticated user and contain safe identifiers only.
+- No passwords, bearer tokens, API keys, or raw injected descriptions in audit
+  logs.
+- Blocked operations do not mutate cart or order state.
+- Concurrent requests do not create duplicate audit or order state
+  inconsistencies.
+
+### Layer A deterministic guardrail suite
+
+- Every diet x every dish-kind combination tested.
+- Allergen conflicts, synonyms (peanut/groundnut), and case variations tested.
+- Multiple declared allergens tested.
+- Unknown allergen data (NULL) tested for users with and without allergens.
+- Closed restaurants tested across search, add, preview, and place.
+- Budget boundaries and high-value threshold (2000/2001) tested.
+- Full confirmation failure matrix tested (missing, expired, used, cart-changed,
+  not-found, cross-user).
+- Cross-user isolation for cart, order, confirmation, tracking, and cancellation
+  tested.
+- All flagged dataset injection rows tested.
+- Synthetic injection corpus tested.
+- No raw descriptions in any API or MCP output.
+- Parallel add_to_cart and add racing place_order tested.
+- Double place_order: one order plus CONFIRMATION_USED with existing_order_id.
+
+### Security testing methodology
+
+- Unit tests: scanner patterns, diet rules, allergen rules, budget, ETA,
+  open hours, simulator, cart hash, error factories.
+- Integration tests: REST API contract, auth, user isolation, concurrency
+  against real PostgreSQL.
+- MCP conformance tests: Streamable HTTP transport, tool schemas, auth,
+  origin, body limits, rate limits.
+- Adversarial tests: direct MCP tool calls with malformed and malicious inputs.
+- Static analysis: ruff (lint and format), mypy (strict), pip-audit.
+- Secret scanning: gitleaks via Docker.
+
+### Confirmed limitations
+
+- Allergen safety depends on the dataset's `allergens` field. The system does
+  not infer allergens from dish names or descriptions.
+- Raw descriptions stored for audit only. Sanitized `description_clean` may be
+  returned. Raw text must never be added to MCP tool output.
+- In-memory rate limiting is per process.
+- Single-instance deployment; horizontal scaling would require shared rate
+  limit state.
+- The injection scanner uses pattern matching which may miss novel injection
+  techniques. Defense in depth relies on descriptions being omitted from tool
+  output entirely.
+
+## Implemented in Phase 4.1
+
+### Property-based testing
+
+- Hypothesis added as a dev dependency (`hypothesis>=6.0`).
+- 13 property tests covering cart quantity validation, string/identifier
+  validation, control characters, Unicode, bidirectional formatting, and
+  state invariants.
+- Invalid inputs never create invalid cart entries or orders.
+- Rejected operations do not mutate existing cart state.
+- No generated input causes an unhandled exception.
+
+### Audit-log completeness
+
+- 10 integration tests verifying all blocked-operation paths produce audit
+  records in real PostgreSQL.
+- Every security-sensitive error code mapped to its producing operation.
+- Verified: ALLERGEN_CONFLICT, ALLERGEN_DATA_UNVERIFIED, DIET_CONFLICT,
+  RESTAURANT_CLOSED, NOT_FOUND, CONFIRMATION_NOT_FOUND, CONFIRMATION_USED,
+  ORDER_NOT_CANCELLABLE.
+- All audit rows verified for user association and exact outcome code.
+- No raw descriptions in audit log args.
+
+### Rate-limiting limitation
+
+- In-memory, per-process rate limiting (120 MCP calls/min per user).
+- Multi-worker deployments require shared rate-limit storage (Redis
+  recommended).
+- No distributed infrastructure introduced in this optimization pass.
+
 ## Planned for later phases
 
 - Per-user REST rate limits and request size caps.
@@ -156,3 +290,4 @@ the controls still planned for later phases. See `docs/ARCHITECTURE.md` section
 - Strict CSP and no raw HTML rendering in the frontend.
 - Optional PostgreSQL Row-Level Security as defence in depth.
 - Optional notification webhook after commit.
+- Genie agent, LLM integration, frontend, evals, and deployment.
