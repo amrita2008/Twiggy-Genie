@@ -48,6 +48,20 @@ def _extract_token(request: Request) -> tuple[str | None, bool]:
     return None, False
 
 
+async def resolve_token(session: AsyncSession, token: str) -> AuthContext:
+    """Validate an opaque bearer token and return its authenticated identity.
+
+    Shared by REST bearer authentication and the MCP HTTP boundary. Missing,
+    unknown, revoked and expired tokens all produce the same 401 error.
+    """
+    row = await session.scalar(select(ApiToken).where(ApiToken.token_hash == hash_token(token)))
+    if row is None:
+        raise unauthenticated_error()
+    if row.revoked_at is not None or row.expires_at <= datetime.now(UTC):
+        raise unauthenticated_error()
+    return AuthContext(user_id=row.user_id, token_id=row.id, kind=row.kind)
+
+
 async def get_current_auth(
     request: Request,
     session: Annotated[AsyncSession, Depends(get_db_session)],
@@ -56,14 +70,10 @@ async def get_current_auth(
     if token is None:
         raise unauthenticated_error()
 
-    row = await session.scalar(select(ApiToken).where(ApiToken.token_hash == hash_token(token)))
-    if row is None:
+    auth = await resolve_token(session, token)
+    if from_cookie and auth.kind != "session":
         raise unauthenticated_error()
-    if row.revoked_at is not None or row.expires_at <= datetime.now(UTC):
-        raise unauthenticated_error()
-    if from_cookie and row.kind != "session":
-        raise unauthenticated_error()
-    return AuthContext(user_id=row.user_id, token_id=row.id, kind=row.kind)
+    return auth
 
 
 CurrentAuth = Annotated[AuthContext, Depends(get_current_auth)]
