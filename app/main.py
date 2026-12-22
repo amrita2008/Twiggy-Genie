@@ -12,16 +12,21 @@ from fastapi.responses import JSONResponse
 
 from app import __version__
 from app.api.auth import router as auth_router
+from app.api.cart import router as cart_router
 from app.api.eval import router as eval_router
+from app.api.orders import router as orders_router
 from app.api.profile import router as profile_router
+from app.api.restaurants import router as restaurants_router
 from app.api.tokens import router as tokens_router
 from app.config import Settings, get_settings
 from app.db.session import Database
 from app.dependencies import get_app_settings, get_database
 from app.errors import error_response, register_exception_handlers
 from app.logging import configure_logging
+from app.mcp.middleware import MCPGuardMiddleware
+from app.mcp.server import create_mcp_route, create_mcp_server
 from app.middleware import OriginCheckMiddleware, RequestContextMiddleware
-from app.rate_limit import RateLimitMiddleware
+from app.rate_limit import RateLimitMiddleware, SlidingWindowLimiter
 
 __all__ = ["app", "create_app", "get_app_settings", "get_database"]
 
@@ -38,7 +43,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log_level=settings.log_level,
     )
     try:
-        yield
+        async with app.state.mcp_server.session_manager.run():
+            yield
     finally:
         database: Database = app.state.database
         await database.dispose()
@@ -58,10 +64,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.state.settings = resolved_settings
     application.state.database = Database(resolved_settings.sqlalchemy_database_url)
+    application.state.mcp_rate_limiter = SlidingWindowLimiter()
+    mcp_server = create_mcp_server(
+        resolved_settings,
+        application.state.database,
+        application.state.mcp_rate_limiter,
+    )
+    application.state.mcp_server = mcp_server
+    mcp_route = create_mcp_route(mcp_server, resolved_settings)
 
-    # Origin checks sit inside request logging so blocked requests are logged.
+    # Origin and MCP checks sit inside request logging so blocked requests are logged.
     application.add_middleware(RateLimitMiddleware, settings=resolved_settings)
     application.add_middleware(OriginCheckMiddleware, settings=resolved_settings)
+    application.add_middleware(
+        MCPGuardMiddleware,
+        settings=resolved_settings,
+        database=application.state.database,
+    )
     application.add_middleware(RequestContextMiddleware)
     register_exception_handlers(application)
 
@@ -69,6 +88,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(profile_router)
     application.include_router(eval_router)
     application.include_router(tokens_router)
+    application.include_router(restaurants_router)
+    application.include_router(cart_router)
+    application.include_router(orders_router)
+    application.router.routes.append(mcp_route)
 
     @application.get("/healthz", tags=["health"], summary="Liveness probe")
     async def healthz() -> dict[str, str]:

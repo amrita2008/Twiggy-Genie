@@ -1,7 +1,7 @@
 # Twiggy Genie Architecture
 
 This document describes the Twiggy Genie architecture and separates what is
-implemented in Phase 0 from what is planned for later phases.
+implemented through Phase 2 from what is planned for later phases.
 
 Status legend:
 
@@ -29,11 +29,11 @@ Browser / external MCP clients
         |
         v
   FastAPI service "twiggy"                        <- Phase 0 skeleton implemented
-  |  REST routers (/api/*)                        <- Planned (Phases 1-2)
-  |  MCP server (/mcp, 8 tools)                   <- Planned (Phase 3)
+  |  REST routers (/api/*)                        <- Implemented (Phases 1-2)
+  |  MCP server (/mcp, 8 tools)                   <- Implemented (Phase 3)
   |  Genie agent (loopback MCP client)            <- Planned (Phase 5)
-  |  Service layer: rules, guardrails, confirms   <- Planned (Phases 2, 4)
-  |  Repository layer (SQLAlchemy, user_id scope) <- Planned (Phases 1-2)
+  |  Service layer: rules, guardrails, confirms   <- Implemented (Phase 2 core)
+  |  Repository layer (SQLAlchemy, user_id scope) <- Implemented (Phases 1-2)
   |  Config, logging, health, error envelope      <- Implemented (Phase 0)
         |
         v
@@ -58,9 +58,20 @@ Browser / external MCP clients
 | Foundation tests | `tests/unit/`, `tests/integration/` | Implemented |
 
 Phase 1 adds canonical models, authentication, profiles, eval tokens, the initial
-Alembic revision, deterministic seeding and prompt-injection scanning. Commerce
-endpoints, MCP tools, the Genie agent, the web app and evaluations remain
-planned.
+Alembic revision, deterministic seeding and prompt-injection scanning.
+
+### Phase 2 implemented scope
+
+| Area | Files | Status |
+| --- | --- | --- |
+| Diet, allergen, ETA, hours, budget and cart-hash rules | `app/rules/` | Implemented |
+| Order-status simulator | `app/simulator/` | Implemented |
+| Search and safe menus | `app/services/restaurants.py`, `app/api/restaurants.py` | Implemented |
+| Cart operations with row locks | `app/services/cart.py`, `app/api/cart.py` | Implemented |
+| Confirmation, placement, history, cancel, SSE | `app/services/orders.py`, `app/api/orders.py` | Implemented |
+| Layer A unit and integration tests | `tests/unit/`, `tests/integration/` | Implemented |
+
+MCP tools are implemented in Phase 3. The Genie agent, the web app and evaluations remain planned.
 
 ## 2. Component responsibilities
 
@@ -99,28 +110,28 @@ planned.
     `{"status": "ready", "checks": {"database": "ok"}}` or `503` with the
     standard error envelope and code `NOT_READY`.
 - **Alembic (`alembic.ini`, `app/db/migrations/env.py`)** — async migration
-  environment that reads `DATABASE_URL` from settings. No revisions exist yet;
-  Phase 1 adds models and the first migration.
+  environment that reads `DATABASE_URL` from settings. The Phase 1 initial
+  revision creates the canonical schema.
 
 ### Planned components
 
 - **REST routers (`app/api/`)** — auth, profile, tokens and eval token
-  implemented in Phase 1; search, menu, cart, orders, chat SSE and preferences
-  planned.
+  implemented in Phase 1; search, menu, cart, orders and order SSE implemented
+  in Phase 2; chat SSE and preferences planned.
 - **Auth (`app/auth/`)** — argon2id passwords, opaque hashed tokens, session
   cookies and bearer authentication. Implemented in Phase 1.
 - **Domain and rules (`app/domain/`, `app/rules/`)** — diet (including vegan),
-  allergen and city rules implemented in Phase 1; ETA, open hours and budget
-  rules planned.
+  allergen, city, ETA, open hours, budget and cart-hash rules implemented.
 - **Services and repositories (`app/services/`)** — deterministic dataset
-  seeding implemented in Phase 1; confirmation protocol, order lifecycle and
-  user-scoped queries planned.
-- **Order simulator (`app/simulator/`)** — status computed from timestamps and
-  `SIM_SPEED`. Not implemented.
+  seeding in Phase 1; restaurant search/menus, cart operations, confirmation
+  protocol, order lifecycle and user-scoped queries implemented in Phase 2.
+- **Order simulator (`app/simulator/`)** — pure status function of timestamps
+  and `SIM_SPEED`, with idempotent `order_events` syncing on reads. Implemented.
 - **Sanitizer (`app/sanitize/`)** — seed-time prompt-injection scanner and
   cleaned-text output implemented in Phase 1; untrusted-text wrapper planned.
-- **MCP server (`app/mcp_server/`)** — eight tools, typed schemas, bearer auth,
-  Origin check, error mapping and audit log. Not implemented.
+- **MCP server (`app/mcp/`)** — eight tools, typed schemas, bearer auth,
+  Origin check, 64 KB body cap, per-user rate limits, error mapping and audit
+  log. Implemented in Phase 3.
 - **Genie agent (`app/agent/`)** — LLM loop, system prompt, Tool Gate, SSE
   events and session persistence. Not implemented.
 - **Notifications (`app/notify/`)** — optional n8n webhook after commit. Not
@@ -134,7 +145,7 @@ planned.
 
 ## 3. Request and data flow
 
-### Current flow (Phase 0)
+### Current flow (Phases 0-2)
 
 ```
 HTTP request
@@ -157,7 +168,28 @@ without network I/O; the first real connection happens on the first readiness
 check (or the first database query in later phases). Shutdown disposes the
 engine through the FastAPI lifespan.
 
-### Planned flow (Phases 1-5)
+### Commerce flow (Phase 2)
+
+```
+REST request (cookie or bearer token)
+  -> CurrentAuth resolves user_id from api_tokens
+  -> thin router (app/api)
+  -> service layer (app/services): rules, locks, confirmations
+  -> SQLAlchemy queries scoped by user_id
+  -> PostgreSQL
+```
+
+Search and menu requests filter dishes through diet and allergen rules before
+building output. Only sanitized `description_clean` may be exposed; raw
+descriptions never leave the service. Cart mutations lock the user's cart row
+first. Previews lock the cart and create a single-use confirmation bound to a
+cart hash. Placement locks the cart then the confirmation, re-validates the
+cart, inserts the order, items and first event, marks the confirmation used,
+empties the cart and commits. Order reads compute status with the pure
+simulator and idempotently insert missing `order_events` rows. Blocked
+business outcomes roll back and write an `audit_log` row in a new transaction.
+
+### Planned flow (Phases 3-5)
 
 ```
 MCP client / Genie
@@ -202,30 +234,27 @@ agent has exactly the same permissions and limits as an external MCP client.
 
 ## 6. Database and repository architecture
 
-### Implemented (Phase 0)
+### Implemented (Phases 0-2)
 
 - Async SQLAlchemy engine (`postgresql+asyncpg`) with `pool_pre_ping=True`.
 - `async_sessionmaker` with `expire_on_commit=False` and `autoflush=False`.
 - Readiness probe uses `SELECT 1` with an `asyncio.timeout` bound.
 - Engine disposal on application shutdown.
-- Alembic async environment bound to the same settings. No tables or revisions
-  yet.
+- Alembic async environment bound to the same settings; the Phase 1 initial
+  revision creates all canonical Phase 1/2 tables.
 - Compose PostgreSQL 16 service with a named volume and a `pg_isready`
   healthcheck. The database has no published host port; only the API container
   reaches it over the Compose network.
-
-### Planned (Phases 1-2)
-
-- Canonical tables from the specification: users, profiles, api_tokens,
-  restaurants, dishes, carts, cart_items, confirmations, orders, order_items,
-  order_events, chat_sessions, chat_messages, audit_log, agent_runs, tool_calls.
-- Initial Alembic revision created in Phase 1; further revisions planned.
-- Repository functions take `user_id` as a required parameter. Every query on
-  user-owned data filters by it. Foreign IDs return `NOT_FOUND`.
-- Row locking order for cart and confirmation operations: cart row first, then
+- Canonical tables implemented: users, profiles, api_tokens, restaurants,
+  dishes, carts, cart_items, confirmations, orders, order_items, order_events,
+  chat_sessions, chat_messages, audit_log. `agent_runs` and `tool_calls` are
+  planned for Phase 5.
+- Every query on user-owned data is scoped by `user_id`. Foreign ids return
+  `NOT_FOUND` or `CONFIRMATION_NOT_FOUND`.
+- Cart and confirmation operations lock the cart row first, then the
   confirmation row.
 - Money is integer rupees (`_inr`); timestamps are `timestamptz`.
-- Optional PostgreSQL Row-Level Security as defence in depth.
+- Optional PostgreSQL Row-Level Security remains planned defence in depth.
 
 ## 7. Security boundaries
 
@@ -236,9 +265,10 @@ agent has exactly the same permissions and limits as an external MCP client.
   order placement live in the service layer, never in prompts alone.
 - **The user is identified only by a token.** Auth identity comes from the
   bearer token or session cookie, never from tool or request arguments.
-- **Restaurant and dish text is untrusted data.** Planned: scan at seed time,
-  never return raw descriptions, omit descriptions from tool output, wrap any
-  free text sent to a model in `<untrusted_data>`.
+- **Restaurant and dish text is untrusted data.** Seed-time scanning is
+  implemented and raw descriptions are excluded from REST output. MCP output
+  omission and `<untrusted_data>` wrapping for model input are planned for
+  later phases.
 - **External MCP clients are untrusted callers.** Planned: bearer auth, Origin
   check, 64 KB body cap, per-user rate limits and typed error mapping.
 - **PostgreSQL is private.** It stays on the internal network and has no public
@@ -274,20 +304,38 @@ agent has exactly the same permissions and limits as an external MCP client.
 - Nullable, unknown-by-default `vegan_compatible` on dishes; unknown
   compatibility rejected for vegan users.
 
+### Implemented controls (Phase 2)
+
+- Diet, vegan, allergen and unknown-allergen checks are applied in search,
+  menus, cart mutations, preview and placement.
+- Closed restaurants are excluded from search by default and rejected by cart
+  and order operations with `RESTAURANT_CLOSED`.
+- Server-issued confirmation ids are single-use, expiring and bound to a
+  SHA-256 cart hash over user, restaurant and sorted quantity/price lines.
+- Cart row locks serialize cart mutations; placement locks cart then
+  confirmation and re-validates the cart, prices, openness and safety.
+- Reused confirmations return `CONFIRMATION_USED` with the existing order id;
+  failed high-value acknowledgement leaves the confirmation unused.
+- Order reads compute status and idempotently insert missing `order_events`.
+- Order SSE streams require authentication, are scoped by `user_id`, send
+  heartbeats, close at terminal status and stop on disconnect.
+- Search supports `limit`, `offset` and `page` pagination with a 25-result cap.
+- Sanitized `description_clean` is exposed only when available; raw
+  descriptions never leave the service.
+- Blocked rule and confirmation failures write `audit_log` rows with outcome
+  `blocked:<ERROR_CODE>` and safe identifiers in a separate transaction.
+
 ### Planned controls (later phases)
 
-- Session cookies with `HttpOnly`, `Secure`, `SameSite=Lax` (cookie transport
-  details).
-- Confirmation IDs, Genie Tool Gate and deterministic approval detection.
-- Strict CSP and no raw HTML rendering in the frontend.
-- Session cookies with `HttpOnly`, `Secure`, `SameSite=Lax`; Origin check on
-  non-GET requests; JSON content type requirement.
-- Per-IP and per-user rate limits and request size caps.
-- Confirmation IDs: server-issued, single-use, expiring, cart-bound.
 - Genie Tool Gate and deterministic approval detection.
-- Injection scanner, cleaned-only output and `audit_log` entries for blocked
-  actions.
+- MCP Origin validation, 64 KB request body cap, per-user rate limits and
+  audit-log entries for blocked tool calls are implemented in Phase 3.
+- REST per-user rate limits and request body caps.
+- JSON content type requirement on state-changing requests.
+- MCP cleaned-only output, `<untrusted_data>` wrapping and Genie audit for
+  blocked model actions.
 - Strict CSP and no raw HTML rendering in the frontend.
+- Optional notification webhook and PostgreSQL Row-Level Security.
 
 ## 8. Configuration and deployment model
 
@@ -420,24 +468,48 @@ host-run tool can use `localhost` from `.env`.
 - **Decision: multi-stage Dockerfile with `python:3.12-slim` and non-root user
   10001.** Small runtime image without compilers, matching Compose's
   `user: "10001:10001"` and read-only root filesystem.
-- **Decision: Phase 0 tests avoid a real PostgreSQL instance.** The foundation
-  has no schema or business queries; readiness is tested with a stub database
-  and one unreachable localhost endpoint. Testcontainers and migration tests
-  arrive with Phase 1/2. Trade-off: real database connectivity is only verified
-  when `make up` runs and by the unreachable-port readiness test.
+- **Decision: search and menus filter by the profile city.** The MCP search
+  schema has no city argument, and the product profile applies city
+  automatically. Restaurants in other cities are excluded.
+- **Decision: search and menu ETA uses restaurant median prep time.** Cart ETA
+  uses the slowest cart dish. Both use haversine distance and the same
+  `ceil(distance_km * 4) + 3` constants.
+- **Decision: `hidden_for_safety` counts diet and allergen removals.**
+  `hidden_unverified` is the subset removed only because allergen data is NULL
+  for a user with declared allergens.
+- **Decision: canonical JSON cart hashing.** The confirmation hash serializes
+  user id, restaurant id and sorted `(dish_id, qty, unit_price_inr)` lines with
+  sorted keys and no whitespace, so preview and placement compute identical
+  hashes.
+- **Decision: store `travel_min` in the confirmation snapshot.** The schema has
+  no travel column on `orders`; keeping it in the persisted preview snapshot
+  lets the simulator compute `prep_end` without adding a migration.
+- **Decision: fixed +05:30 timezone for India.** India has no daylight saving,
+  so a fixed offset handles opening hours without the optional `tzdata`
+  package on Windows or Linux.
+- **Decision: order SSE event name is `order_update`.** Each event carries
+  `order_id`, `status`, `eta_min`, remaining minutes, restaurant name and
+  history; the stream ends on `DELIVERED` or `CANCELLED`.
+- **Decision: commerce routes return HTTP 200 for successful reads and writes.**
+  Existing signup keeps HTTP 201. Errors use the standard envelope and rule-
+  specific codes.
 
 ## 10. Known limitations and unresolved decisions
 
-### Known limitations (Phase 1)
+### Known limitations (Phase 2)
 
-- No commerce endpoints, MCP tools, Genie agent, frontend or evaluation runner.
-- `/mcp` does not exist yet; no MCP tools are registered.
-- No Genie agent, LLM integration, frontend or evaluation runner.
+- MCP tools, the Genie agent, the frontend and the evaluation runner are not
+  built yet.
+- `/mcp` is implemented with Streamable HTTP transport and exactly eight tools.
 - No Caddy service or production deployment files.
-- The Alembic environment has no revisions and `target_metadata` is `None`
-  until Phase 1 models exist.
-- Foundation tests do not connect to a real PostgreSQL database.
-- Rate limit values exist in settings but no limiter reads them yet.
+- `agent_runs` and `tool_calls` tables are not in the schema until Phase 5.
+- REST per-user rate limits and request body caps are not enabled yet;
+  in-memory per-IP limits cover signup, login and eval token only.
+- Order SSE polls the database every 100 ms per open connection and is intended
+  for the single Uvicorn process model.
+- The optional notification webhook is configured but not fired yet.
+- Row-Level Security is not enabled; isolation relies on mandatory `user_id`
+  filters and route tests.
 - Logging redaction covers known keys and credential patterns, not arbitrary
   secret words inside exception text. Code must still avoid logging secrets.
 
@@ -453,7 +525,7 @@ host-run tool can use `localhost` from `.env`.
   placeholder passwords. A stronger policy (length, entropy) depends on the
   final hosting secret store.
 - **Row-Level Security.** User scoping in repositories is mandatory; PostgreSQL
-  RLS is optional defence in depth and needs a decision in Phase 1/2.
+  RLS is optional defence in depth and still needs a decision.
 - **Database readiness timeout value.** Default is 5 seconds; tune after real
   deployment latency is measured.
 - **Worker count.** The specification requires one Uvicorn process for
