@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, Literal
 
 import structlog
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
+from app.agent.approvals import get_latest_approval
 from app.agent.conversation import (
     create_session,
     get_messages,
@@ -20,7 +23,9 @@ from app.agent.conversation import (
 from app.agent.mcp_client import McpToolClient
 from app.agent.orchestrator import AgentEvent, AgentOrchestrator
 from app.auth.dependencies import CurrentAuth, extract_request_token
+from app.db.models import Cart, Confirmation, Order
 from app.db.session import Database
+from app.services import orders as order_service
 from app.dependencies import AppSettings, DbSession
 from app.errors import AppError
 from app.llm.interface import LLMProvider
@@ -59,6 +64,182 @@ class MessageResponse(BaseModel):
 
 class ConversationHistoryResponse(BaseModel):
     messages: list[dict[str, Any]] = Field(description="List of conversation messages.")
+
+
+class ApprovalRestaurant(BaseModel):
+    id: str
+    name: str
+
+
+class ApprovalItem(BaseModel):
+    dish_id: str
+    name: str
+    qty: int
+    unit_price_inr: int
+    line_total_inr: int
+
+
+class RecoveredApproval(BaseModel):
+    status: Literal["pending", "expired", "stale", "used", "invalid"]
+    stage: Literal["awaiting_approval", "awaiting_high_value_ack", "approved"] | None = None
+    confirmation_id: uuid.UUID
+    expires_at: datetime
+    restaurant: ApprovalRestaurant | None = None
+    items: list[ApprovalItem] = Field(default_factory=list)
+    total_inr: int | None = None
+    eta_min: int | None = None
+    delivery_address: str | None = None
+    summary: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+    over_budget: bool = False
+    amount_over_inr: int = 0
+    budget_inr: int | None = None
+    requires_high_value_ack: bool = False
+    existing_order_id: uuid.UUID | None = None
+
+
+class PendingApprovalResponse(BaseModel):
+    approval: RecoveredApproval | None = None
+
+
+def _utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _approval_restaurant(snapshot: dict[str, Any]) -> ApprovalRestaurant | None:
+    raw = snapshot.get("restaurant")
+    if not isinstance(raw, dict):
+        return None
+    rest_id = raw.get("id")
+    name = raw.get("name")
+    if not isinstance(rest_id, str) or not isinstance(name, str):
+        return None
+    return ApprovalRestaurant(id=rest_id, name=name)
+
+
+def _approval_items(snapshot: dict[str, Any]) -> list[ApprovalItem]:
+    raw_items = snapshot.get("items")
+    if not isinstance(raw_items, list):
+        return []
+    items: list[ApprovalItem] = []
+    for raw in raw_items:
+        if not isinstance(raw, dict):
+            continue
+        try:
+            items.append(
+                ApprovalItem(
+                    dish_id=str(raw["dish_id"]),
+                    name=str(raw["name"]),
+                    qty=int(raw["qty"]),
+                    unit_price_inr=int(raw["unit_price_inr"]),
+                    line_total_inr=int(raw["line_total_inr"]),
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    return items
+
+
+@router.get(
+    "/api/agent/conversations/{conversation_id}/pending-approval",
+    response_model=PendingApprovalResponse,
+)
+async def get_pending_approval(
+    conversation_id: uuid.UUID,
+    session: DbSession,
+    auth: CurrentAuth,
+) -> PendingApprovalResponse:
+    """Return the authoritative latest approval for an owned conversation, if any."""
+    await _require_owned_conversation(session, conversation_id, auth.user_id)
+    approval = await get_latest_approval(
+        session, user_id=auth.user_id, session_id=conversation_id
+    )
+    if approval is None:
+        return PendingApprovalResponse(approval=None)
+
+    confirmation = await session.scalar(
+        select(Confirmation).where(
+            Confirmation.id == approval.confirmation_id,
+            Confirmation.user_id == auth.user_id,
+        )
+    )
+    requires_ack = approval.requires_high_value_ack
+    expires_at = _utc(approval.expires_at)
+    if confirmation is None:
+        return PendingApprovalResponse(
+            approval=RecoveredApproval(
+                status="invalid",
+                confirmation_id=approval.confirmation_id,
+                expires_at=expires_at,
+                requires_high_value_ack=requires_ack,
+            )
+        )
+
+    requires_ack = requires_ack or confirmation.requires_high_value_ack
+    confirmation_expiry = _utc(confirmation.expires_at)
+    expires_at = min(expires_at, confirmation_expiry)
+    snapshot = confirmation.snapshot if isinstance(confirmation.snapshot, dict) else {}
+    restaurant = _approval_restaurant(snapshot)
+    items = _approval_items(snapshot)
+    base: dict[str, Any] = {
+        "confirmation_id": confirmation.id,
+        "expires_at": expires_at,
+        "restaurant": restaurant,
+        "items": items,
+        "total_inr": int(confirmation.total_inr),
+        "eta_min": int(confirmation.eta_min),
+        "delivery_address": snapshot.get("delivery_address")
+        if isinstance(snapshot.get("delivery_address"), str)
+        else None,
+        "summary": snapshot.get("summary") if isinstance(snapshot.get("summary"), str) else None,
+        "warnings": [str(item) for item in snapshot.get("warnings", []) if isinstance(item, str)]
+        if isinstance(snapshot.get("warnings"), list)
+        else [],
+        "over_budget": bool(snapshot.get("over_budget", False)),
+        "amount_over_inr": int(snapshot.get("amount_over_inr", 0) or 0),
+        "budget_inr": snapshot.get("budget") if isinstance(snapshot.get("budget"), int) else None,
+        "requires_high_value_ack": requires_ack,
+    }
+
+    if approval.consumed_at is not None or confirmation.used_at is not None:
+        existing_order_id = await session.scalar(
+            select(Order.id).where(
+                Order.confirmation_id == confirmation.id, Order.user_id == auth.user_id
+            )
+        )
+        return PendingApprovalResponse(
+            approval=RecoveredApproval(
+                status="used", existing_order_id=existing_order_id, **base
+            )
+        )
+
+    now = datetime.now(UTC)
+    if expires_at <= now:
+        return PendingApprovalResponse(approval=RecoveredApproval(status="expired", **base))
+
+    cart = await session.scalar(select(Cart).where(Cart.user_id == auth.user_id))
+    current_hash: str | None = None
+    if cart is not None:
+        lines = await order_service._load_cart_lines(session, cart.id)
+        if lines:
+            current_hash = order_service._cart_hash(auth.user_id, cart.restaurant_id, lines)
+    if current_hash != confirmation.cart_hash:
+        return PendingApprovalResponse(approval=RecoveredApproval(status="stale", **base))
+
+    if approval.approved_at is None:
+        stage: Literal["awaiting_approval", "awaiting_high_value_ack", "approved"] = (
+            "awaiting_approval"
+        )
+    elif requires_ack and approval.high_value_acked_at is None:
+        stage = "awaiting_high_value_ack"
+    else:
+        stage = "approved"
+    return PendingApprovalResponse(
+        approval=RecoveredApproval(status="pending", stage=stage, **base)
+    )
+
 
 
 def _provider(request: Request) -> LLMProvider:

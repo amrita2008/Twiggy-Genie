@@ -77,6 +77,24 @@ async def get_latest_unconsumed_approval(
     )
 
 
+async def get_latest_approval(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    session_id: uuid.UUID,
+) -> AgentApproval | None:
+    """Return the newest approval for this user and conversation, consumed or not."""
+    return await session.scalar(
+        select(AgentApproval)
+        .where(
+            AgentApproval.user_id == user_id,
+            AgentApproval.session_id == session_id,
+        )
+        .order_by(AgentApproval.created_at.desc(), AgentApproval.id.desc())
+        .limit(1)
+    )
+
+
 async def record_order_approval(
     session: AsyncSession,
     *,

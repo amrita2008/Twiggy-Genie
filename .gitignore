@@ -21,6 +21,12 @@ dist/
 htmlcov/
 .coverage-report/
 
+# Frontend
+node_modules/
+web/build/
+web/coverage/
+web/.vite/
+
 # Editors and OS
 .idea/
 .vscode/

@@ -3,17 +3,36 @@
 Twiggy Genie is a food-ordering platform with a commerce API, an MCP server and
 an AI ordering agent in one FastAPI service, backed by PostgreSQL.
 
-**Current status: Phase 5 (Genie Agent) implemented.**
+**Current status: Phase 6 (Web frontend) implemented.**
 The repository contains the Phase 0 foundations, Phase 1 canonical models,
 authentication, profiles, eval tokens, deterministic seeding and
 prompt-injection scanning, Phase 2 restaurant search, menus, carts,
 confirmation-bound ordering, the order-status simulator, cancellation, order
 history and the order SSE stream, Phase 3 remote MCP server with exactly eight
-tools over Streamable HTTP at `/mcp`, and the Phase 5 Genie Agent with a durable
+tools over Streamable HTTP at `/mcp`, the Phase 5 Genie Agent with a durable
 Tool Gate, Gemini 2.5 Flash provider, real `/mcp` tool execution, trusted
 profile context, prompt-injection defenses, conversation persistence and SSE
-streaming. The web app and evaluations remain planned. See
-`docs/ARCHITECTURE.md`.
+streaming, and the Phase 6 React + Vite + TypeScript frontend in `web/`.
+Evaluations remain planned. See `docs/ARCHITECTURE.md` and `web/README.md`.
+
+## Web frontend (Phase 6)
+
+```sh
+# Backend must be running on http://127.0.0.1:8080
+cd web
+npm install
+npm run dev      # http://127.0.0.1:5173, proxies /api to the backend
+```
+
+The frontend has food discovery, real backend filters, restaurant menus, the
+Genie SSE assistant, server-synced cart, preview and approval, order history and
+live tracking, profile preferences, cookie auth and an image credits page.
+Checks: `npm run lint`, `npm run typecheck`, `npm run build`, `npm test`.
+Food photos are illustrative CC-licensed Wikimedia Commons images and are
+labelled in the UI and credited at `/credits`. Live Gemini replies need
+`GEMINI_API_KEY` on the backend; without it Genie shows the backend 503
+`LLM_NOT_CONFIGURED` message. See `web/README.md` for architecture, auth and
+approval details.
 
 ## Quick start
 
@@ -431,12 +450,15 @@ tests/agent/         Agent orchestration, Tool Gate security, SSE and resource t
 tests/e2e/           Placeholder for Phase 6 end-to-end tests
 deploy/              Docker Compose (db + api)
 docs/                Architecture and security documentation
-scripts/ evals/ web/ data/ automations/   Dataset and later-phase assets
+web/                 Phase 6 React + Vite + TypeScript frontend
+scripts/ evals/ data/ automations/   Dataset and later-phase assets
 ```
 
 ## Security notes
 
 - No credentials are committed. `.env.example` holds placeholders only.
+- The web app uses the backend's HttpOnly session cookie and never stores tokens
+  in JavaScript, `localStorage` or `sessionStorage`.
 - Logs are JSON. Sensitive keys, `SecretStr` values, database URL credentials
   and bearer/basic credentials are redacted.
 - Safety rules are enforced in services: diet, allergen, unknown allergen data,
