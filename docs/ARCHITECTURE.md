@@ -550,11 +550,47 @@ host-run tool can use `localhost` from `.env`.
   line.** `client_message_id` deduplication and per-conversation advisory locks
   make retries and reconnects safe and prevent double placement.
 
-## 10. Known limitations and unresolved decisions
+## 10. Frontend architecture (Phase 6)
+
+The frontend lives in `web/` and is built with React 18, Vite 6, TypeScript,
+Tailwind CSS and React Router. The production build is static in `web/build/`.
+The dev server proxies `/api`, `/healthz` and `/readyz` to the API target
+(`VITE_API_PROXY_TARGET`, default `http://127.0.0.1:8080`).
+
+- Pages and screens: home discovery, explore filters, restaurant menu, Genie,
+  cart preview/approval, order history, order tracking, profile, login, signup
+  and image credits.
+- API layer: `src/lib/api.ts` centralizes typed REST requests and the backend
+  error envelope. `src/lib/sse.ts` parses agent SSE and order SSE frames.
+- Auth: the HttpOnly session cookie is the only credential. Auth context
+  restores `/api/auth/me` + `/api/profile`, clears the session on any 401 and
+  redirects protected routes to `/login?next=...`.
+- Cart state: the server cart is authoritative. Mutations replace local state
+  with the returned cart and increment a revision used to invalidate pending
+  previews and Genie approval cards.
+- Genie: streams the real agent SSE contract, dedups repeated `event_id`
+  values, preserves event order, never retries blindly and only shows an order
+  as placed after a successful `place_order` tool result. Approval uses the
+  backend message-based flow; high-value orders need the separate checkbox
+  acknowledgement. Expired or cart-changed confirmations are disabled.
+- Design system: berry/wine palette, Fraunces + Plus Jakarta Sans fonts, warm
+  cream surfaces, compact offer tiles, art-directed banners and labelled
+  illustrative food photos. Mobile bottom navigation, responsive layouts and
+  reduced-motion support are included.
+- Images: CC-licensed Wikimedia Commons photos are used as labelled fallback
+  illustrations because the backend dataset has no verified image field.
+
+## 11. Known limitations and unresolved decisions
 
 ### Known limitations (current)
 
-- The web frontend and the evaluation runner are not built yet.
+- The evaluation runner is not built yet.
+- The web frontend needs a live `GEMINI_API_KEY` on the backend to show real
+  Gemini replies. Without it Genie shows the backend 503
+  `LLM_NOT_CONFIGURED` message while manual ordering still works.
+- Food photos are illustrative fallbacks, not verified images of exact dishes.
+- Chat history does not expose pending approvals; after a reload the user must
+  ask Genie to preview the order again.
 - `/mcp` is implemented with Streamable HTTP transport and exactly eight tools.
 - No Caddy service or production deployment files.
 - Agent execution is stored in `chat_messages` and `agent_approvals`; separate

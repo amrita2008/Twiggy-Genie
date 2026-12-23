@@ -1,0 +1,90 @@
+{
+  "hero.jpg": {
+    "title": "File:Indian - Food.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Indian_-_Food.jpg",
+    "author": "Vivek3dartist",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+    "bytes": 568750
+  },
+  "banner.jpg": {
+    "title": "File:Indian vegetarian thali,.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Indian_vegetarian_thali,.jpg",
+    "author": "Shuchi999",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+    "bytes": 639517
+  },
+  "biryani.jpg": {
+    "title": "File:Chicken Hyderabadi Biryani.JPG",
+    "source": "https://commons.wikimedia.org/wiki/File:Chicken_Hyderabadi_Biryani.JPG",
+    "author": "Dheerajk88",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+    "bytes": 435490
+  },
+  "south-indian.jpg": {
+    "title": "File:Mysore Masala Dosa.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Mysore_Masala_Dosa.jpg",
+    "author": "Arjunm101",
+    "license": "CC BY-SA 3.0",
+    "license_url": "http://creativecommons.org/licenses/by-sa/3.0/",
+    "bytes": 547113
+  },
+  "street-food.jpg": {
+    "title": "File:Papri chaat with daal and empanadas.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Papri_chaat_with_daal_and_empanadas.jpg",
+    "author": "Dave Miller from Falls Church, VA, USA",
+    "license": "CC BY 2.0",
+    "license_url": "https://creativecommons.org/licenses/by/2.0",
+    "bytes": 580299
+  },
+  "north-indian.jpg": {
+    "title": "File:Paneer Makhani India August 2013.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Paneer_Makhani_India_August_2013.jpg",
+    "author": "Divya Kudua",
+    "license": "CC BY 2.0",
+    "license_url": "https://creativecommons.org/licenses/by/2.0",
+    "bytes": 1001764
+  },
+  "chinese.jpg": {
+    "title": "File:Chow Mein in Meerut, India.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Chow_Mein_in_Meerut,_India.jpg",
+    "author": "Ravi Dwivedi",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+    "bytes": 826644
+  },
+  "healthy.jpg": {
+    "title": "File:Indian salad.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Indian_salad.jpg",
+    "author": "Titodutta",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+    "bytes": 257230
+  },
+  "seafood.jpg": {
+    "title": "File:Fish Curry.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Fish_Curry.jpg",
+    "author": "Gaurav Dhwaj Khadka",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+    "bytes": 1075433
+  },
+  "desserts.jpg": {
+    "title": "File:Gulab jamun.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Gulab_jamun.jpg",
+    "author": "Sharath Prasad",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+    "bytes": 421145
+  },
+  "thali.jpg": {
+    "title": "File:A thali with daal roti bhindi ki sabzi and mango pickle.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:A_thali_with_daal_roti_bhindi_ki_sabzi_and_mango_pickle.jpg",
+    "author": "Devika",
+    "license": "CC BY-SA 2.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/2.0",
+    "bytes": 522468
+  }
+}

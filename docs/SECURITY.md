@@ -376,11 +376,41 @@ the controls still planned for later phases. See `docs/ARCHITECTURE.md` section
 - Separate `agent_runs` and `tool_calls` tables are not used; execution data is
   stored in `chat_messages` and `agent_approvals`.
 
+## Implemented in Phase 6
+
+- **Session cookie only.** The React frontend sends the backend HttpOnly
+  session cookie. It never reads the cookie, never stores tokens in
+  `localStorage` or `sessionStorage`, and never logs credentials or tokens.
+- **Global 401 handling.** Any API 401 clears the in-memory session and
+  protected routes redirect to login with a safe internal `next` path.
+- **No raw HTML.** All server and model text is rendered as React text nodes;
+  there is no `dangerouslySetInnerHTML` and no HTML injection path.
+- **Approval is explicit.** Genie approval and high-value acknowledgement are
+  separate user actions that send exact explicit messages to the backend. The
+  UI never treats model text as approval and never shows an order as placed
+  before a successful backend `place_order` result.
+- **Safe retry.** Transport failures reuse the same `client_message_id` only
+  when retry is safe. A request that may have run a commerce tool is not
+  retried blindly. Expired or cart-changed previews disable placement.
+- **SSE hardening.** Agent SSE frames are parsed as JSON with a fixed event
+  allow-list. Repeated `event_id` values are ignored and unknown frames do not
+  create order success.
+- **No credential exposure.** Gemini and backend secrets are server-side only.
+  The frontend bundle contains no API keys.
+
+### Confirmed Phase 6 limitations
+
+- Live Gemini calls need `GEMINI_API_KEY`; without it the backend returns 503
+  `LLM_NOT_CONFIGURED` and the UI shows that message.
+- Chat history does not expose pending approvals, so approval cards are not
+  restored after a reload.
+- Production CSP and security headers remain planned for the Caddy phase.
+
 ## Planned for later phases
 
 - Per-user REST rate limits and request size caps.
 - Agent-side `audit_log` entries for blocked model actions.
-- Strict CSP and no raw HTML rendering in the frontend.
+- Strict CSP and security headers in production deployment.
 - Optional PostgreSQL Row-Level Security as defence in depth.
 - Optional notification webhook after commit.
-- Frontend, evals, and deployment.
+- Evals and deployment.
