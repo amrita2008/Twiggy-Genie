@@ -3,16 +3,17 @@
 Twiggy Genie is a food-ordering platform with a commerce API, an MCP server and
 an AI ordering agent in one FastAPI service, backed by PostgreSQL.
 
-**Current status: Phase 3 (remote MCP server, eight tools, authentication and integration).**
+**Current status: Phase 5 (Genie Agent) implemented.**
 The repository contains the Phase 0 foundations, Phase 1 canonical models,
 authentication, profiles, eval tokens, deterministic seeding and
-prompt-injection scanning, plus Phase 2 restaurant search, menus, carts,
+prompt-injection scanning, Phase 2 restaurant search, menus, carts,
 confirmation-bound ordering, the order-status simulator, cancellation, order
-history and the order SSE stream, plus Phase 3 remote MCP server with exactly
-eight tools, Streamable HTTP transport at `/mcp`, bearer-token authentication,
-Origin validation, 64 KB body cap, per-user rate limiting, typed schemas and
-structured errors. The Genie agent, the web app and evaluations remain planned.
-See `docs/ARCHITECTURE.md`.
+history and the order SSE stream, Phase 3 remote MCP server with exactly eight
+tools over Streamable HTTP at `/mcp`, and the Phase 5 Genie Agent with a durable
+Tool Gate, Gemini 2.5 Flash provider, real `/mcp` tool execution, trusted
+profile context, prompt-injection defenses, conversation persistence and SSE
+streaming. The web app and evaluations remain planned. See
+`docs/ARCHITECTURE.md`.
 
 ## Quick start
 
@@ -270,6 +271,108 @@ Every tool failure returns `isError=true` with structured content:
 
 Replace `<your-token>` with a token from `/api/eval/token` or `/api/tokens/mcp`.
 
+## Genie Agent (Phase 5)
+
+### Endpoints
+
+| Method and path | Behaviour |
+| --- | --- |
+| `POST /api/agent/conversations` | Create a conversation for the current user |
+| `GET /api/agent/conversations` | List the current user's conversations |
+| `GET /api/agent/conversations/{id}/history` | Conversation history (user-scoped, 404 for other users) |
+| `POST /api/agent/conversations/{id}/messages` | Send a message and return the final assistant reply |
+| `POST /api/agent/conversations/{id}/stream` | SSE stream of agent events |
+
+All agent endpoints require the session cookie or `Authorization: Bearer <token>`.
+The request body is `{"message": "...", "client_message_id": "optional-id"}`.
+`client_message_id` deduplicates retries and reconnects.
+
+### Flow
+
+1. The server stores the user message, loads the trusted profile from
+   PostgreSQL and applies the conservative approval transition for the current
+   message (explicit approval or explicit high-value acknowledgement only).
+2. The orchestrator calls the configured LLM provider with the versioned
+   system prompt, trusted profile context and the eight tool declarations from
+   `app/agent/tools.py`. Tool calls are validated against fixed JSON schemas.
+3. Every tool call passes the deterministic Tool Gate in
+   `app/agent/tool_gate.py`.
+4. Allowed calls use `McpToolClient` over the real authenticated Streamable
+   HTTP `/mcp` endpoint with the user's bearer token. The agent never calls a
+   commerce service or database table directly.
+5. Tool results go back to the model and the loop repeats, bounded by
+   `MAX_AGENT_STEPS`, repeated-call detection, timeouts and input/output caps.
+6. The final text and messages are persisted in `chat_messages`; assistant
+   replies store `in_reply_to` for deduplication.
+
+### Durable Tool Gate
+
+- Approvals live in the `agent_approvals` table (migration
+  `phase5_agent_approvals`). Each row binds the authenticated user, conversation
+  (`session_id`), exact `confirmation_id`, expiry, `requires_high_value_ack`,
+  `approved_at`, `high_value_acked_at` and `consumed_at`.
+- `preview_order` through the agent creates a pending approval and emits
+  `approval_required`. A later explicit user message sets only `approved_at`.
+  High-value orders require a second, separate explicit acknowledgement of the
+  total to set `high_value_acked_at`.
+- `place_order` is allowed only when the approval belongs to the same user and
+  conversation, matches the exact confirmation id, is unexpired, unconsumed,
+  approved and (for high-value orders) separately acknowledged. The Gate also
+  checks the authoritative MCP confirmation row (expiry, used state,
+  high-value flag).
+- The Gate supplies `acknowledge_high_value` from backend state; model-supplied
+  values are ignored. Approval consumption uses an atomic conditional update.
+- Cart changes through the agent invalidate pending approvals. External cart
+  changes are rejected by the MCP confirmation protocol
+  (`CONFIRMATION_CART_CHANGED`).
+- `cancel_order` is allowed only when the user message has explicit
+  cancellation intent (`app/agent/intent.py`).
+- Model text can never grant approval. Ambiguous, negated or conditional
+  messages never count.
+
+### SSE events
+
+`POST /api/agent/conversations/{id}/stream` returns `text/event-stream` with
+`id: <event_id>` and JSON `data:` lines:
+
+```text
+id: 4f0c...
+data: {"event": "approval_required", "event_id": "4f0c...", "data": {...}}
+```
+
+Event names: `message_start`, `assistant_delta`, `tool_call`, `tool_result`,
+`approval_required`, `message_complete`, `error`. Disconnects stop the stream
+without losing stored messages. Re-sending the same `client_message_id` returns
+the stored assistant reply (with `"duplicate": true`) and never repeats tool
+calls or orders. Per-conversation PostgreSQL advisory locks serialize turns.
+
+### Gemini configuration
+
+Set `GEMINI_API_KEY` (server-side `SecretStr`, never logged or returned) and
+optionally `LLM_MODEL` (default `gemini-2.5-flash`). The provider uses the
+official `google-genai` SDK with configurable timeout, retries, token and input
+limits. If no key is configured, agent message endpoints return HTTP 503 with
+error code `LLM_NOT_CONFIGURED`. Automated tests use `FakeLLMProvider` and never
+call Gemini.
+
+Agent limits are configured in `.env`: `MAX_AGENT_STEPS`,
+`AGENT_MAX_OUTPUT_TOKENS`, `AGENT_TEMPERATURE`, `AGENT_MAX_INPUT_CHARS`,
+`AGENT_MAX_TOOL_RESULT_CHARS`, `AGENT_LLM_TIMEOUT_SECONDS`,
+`AGENT_TOOL_TIMEOUT_SECONDS`, `AGENT_LLM_MAX_RETRIES` and
+`RATE_LIMIT_CHAT_PER_MIN`.
+
+### Known limitations
+
+- Live Gemini calls are verified manually only; automated tests use the fake
+  provider.
+- Agent rate limiting uses the same in-memory per-process limiter as MCP.
+- Intent detection is conservative pattern matching; unclear messages require
+  clarification and never grant approval.
+- Agent execution is stored in `chat_messages` and `agent_approvals`; separate
+  `agent_runs` and `tool_calls` tables are not used.
+- Blocked agent tool calls are logged as structured events but not written to
+  `audit_log`.
+
 ## Configuration
 
 Copy `.env.example` to `.env` and edit values. `.env` is ignored by git and
@@ -315,13 +418,16 @@ CI runs the same checks with Python 3.12 and secure dependency installation from
 ```text
 app/                 FastAPI app, config, logging, errors, middleware, auth
   api/               REST routers and Pydantic schemas
+  agent/             Tool Gate, durable approvals, orchestrator, MCP client, intent
+  llm/               LLM provider interface, Gemini adapter and fake provider
   rules/             Diet, allergen, ETA, hours, budget and cart-hash rules
   services/          Seed, profiles, restaurants, cart and order services
   simulator/         Pure order-status simulator
-  db/migrations/     Alembic environment (Phase 1 initial revision)
-tests/unit/          Rule, simulator, config, logging, error and database tests
+  db/migrations/     Alembic environment (Phase 1 initial revision + Phase 5 approvals)
+tests/unit/          Rule, simulator, config, logging, error, LLM and agent tool tests
 tests/integration/   PostgreSQL-backed API, confirmation, isolation and race tests
 tests/mcp/           MCP conformance, security, tool behaviour and concurrency tests
+tests/agent/         Agent orchestration, Tool Gate security, SSE and resource tests
 tests/e2e/           Placeholder for Phase 6 end-to-end tests
 deploy/              Docker Compose (db + api)
 docs/                Architecture and security documentation

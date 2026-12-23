@@ -48,6 +48,14 @@ def _extract_token(request: Request) -> tuple[str | None, bool]:
     return None, False
 
 
+def extract_request_token(request: Request) -> str:
+    """Return the raw bearer or session-cookie token for internal MCP calls."""
+    token, _from_cookie = _extract_token(request)
+    if token is None:
+        raise unauthenticated_error()
+    return token
+
+
 async def resolve_token(session: AsyncSession, token: str) -> AuthContext:
     """Validate an opaque bearer token and return its authenticated identity.
 

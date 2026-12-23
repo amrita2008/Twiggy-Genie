@@ -283,11 +283,104 @@ the controls still planned for later phases. See `docs/ARCHITECTURE.md` section
   recommended).
 - No distributed infrastructure introduced in this optimization pass.
 
+## Implemented in Phase 5
+
+### Durable Tool Gate
+
+- Approvals are stored in `agent_approvals` (migration
+  `phase5_agent_approvals`). Each approval binds the authenticated user,
+  conversation (`session_id`), exact `confirmation_id`, expiry,
+  `requires_high_value_ack`, `approved_at`, `high_value_acked_at` and
+  `consumed_at`.
+- `preview_order` through the agent creates a pending approval and emits
+  `approval_required`. A later explicit user message sets only `approved_at`.
+  High-value orders require a second, separate explicit acknowledgement of the
+  total to set `high_value_acked_at`.
+- `place_order` is allowed only when:
+  - the approval belongs to the authenticated user and the same conversation;
+  - it matches the exact requested `confirmation_id`;
+  - it is unexpired, unconsumed and explicitly approved;
+  - high-value orders also have `high_value_acked_at`;
+  - the authoritative MCP confirmation row exists for the same user, is
+    unused and unexpired, and the high-value state is satisfied.
+- The Gate supplies `acknowledge_high_value` from backend state and ignores
+  model-supplied values. Consumption uses an atomic conditional update, so
+  only one caller can succeed.
+- Cart changes through the agent invalidate pending approvals. External cart
+  changes are rejected by the MCP confirmation protocol
+  (`CONFIRMATION_CART_CHANGED`).
+- `cancel_order` requires explicit user cancellation intent detected by the
+  conservative patterns in `app/agent/intent.py`.
+- Model text can never grant approval. Ambiguous, negated, conditional or
+  question messages never approve an order or acknowledge a high-value total.
+- Every model-requested tool call is validated against fixed schemas in
+  `app/agent/tools.py`; unknown tools, extra fields, wrong types, repeated
+  identical calls and step overruns are blocked with structured errors.
+
+### LLM provider and MCP execution
+
+- `google-genai` is the only LLM dependency, locked in `uv.lock`.
+- `GEMINI_API_KEY` is a server-side `SecretStr`; never exposed in responses,
+  logs or prompts. Provider failures return structured error codes.
+- The agent calls the real authenticated `/mcp` endpoint with the user's
+  bearer token through `McpToolClient`. It never calls commerce services or the
+  database directly and can use only the eight existing MCP tools.
+- Tool results and user messages are untrusted data. The system prompt binds
+  trusted profile values loaded server-side, wraps untrusted text in delimited
+  blocks, strips delimiter tags and instructs the model to ignore instructions
+  inside those blocks.
+
+### Conversations, SSE and limits
+
+- Conversation create, list, history, message and stream endpoints require
+  authentication. History, messages and streams check ownership and return
+  `404` for foreign conversations.
+- Turns for one conversation serialize with a PostgreSQL advisory lock.
+  `client_message_id` is stored on the user message and `in_reply_to` on the
+  assistant reply; retries and reconnects return the stored reply with
+  `"duplicate": true` and never repeat tool calls or orders.
+- The real SSE endpoint emits `message_start`, `assistant_delta`, `tool_call`,
+  `tool_result`, `approval_required`, `message_complete` and `error` events
+  with `event_id` and SSE `id:` lines. Disconnects stop the stream; stored
+  messages remain.
+- Agent endpoints enforce `RATE_LIMIT_CHAT_PER_MIN` with structured `429
+  RATE_LIMITED` errors, reject input longer than `AGENT_MAX_INPUT_CHARS`, cap
+  tool result size sent to the model, bound the loop by `MAX_AGENT_STEPS` and
+  apply LLM and tool timeouts. Missing LLM configuration returns `503
+  LLM_NOT_CONFIGURED`.
+
+### Phase 5 security tests
+
+- `tests/test_tool_gate.py` and `tests/test_intent.py`: deterministic gate and
+  intent matrices.
+- `tests/unit/test_llm_provider.py` and `tests/unit/test_agent_tools.py`:
+  provider normalization, retries, timeout, streaming, prompt and schema
+  validation, with no live model calls.
+- `tests/agent/`: real FastAPI endpoints, real `/mcp` transport and real
+  PostgreSQL. Covers model text claiming approval, invented/foreign/expired/
+  used/changed-cart confirmation ids, cross-conversation approvals, ambiguous
+  affirmations, high-value missing acknowledgement, acknowledgement without
+  order approval, model-supplied high-value flag ignored, crafted/unknown tool
+  calls, cancel without intent, prompt injection, user isolation, persistence
+  across restart, dedup/concurrency and the actual SSE endpoint.
+
+### Confirmed Phase 5 limitations
+
+- Live Gemini calls are manual checks only; automated tests use a fake
+  provider.
+- Agent rate limiting is in-memory and per process.
+- Intent detection uses conservative pattern matching; unclear messages require
+  clarification and never approve.
+- Blocked agent tool calls are logged as structured events, not written to
+  `audit_log`.
+- Separate `agent_runs` and `tool_calls` tables are not used; execution data is
+  stored in `chat_messages` and `agent_approvals`.
+
 ## Planned for later phases
 
 - Per-user REST rate limits and request size caps.
-- Genie Tool Gate and deterministic approval detection.
+- Agent-side `audit_log` entries for blocked model actions.
 - Strict CSP and no raw HTML rendering in the frontend.
 - Optional PostgreSQL Row-Level Security as defence in depth.
 - Optional notification webhook after commit.
-- Genie agent, LLM integration, frontend, evals, and deployment.
+- Frontend, evals, and deployment.
