@@ -31,7 +31,7 @@ Browser / external MCP clients
   FastAPI service "twiggy"                        <- Phase 0 skeleton implemented
   |  REST routers (/api/*)                        <- Implemented (Phases 1-2)
   |  MCP server (/mcp, 8 tools)                   <- Implemented (Phase 3)
-  |  Genie agent (loopback MCP client)            <- Planned (Phase 5)
+  |  Genie agent (loopback MCP client)            <- Implemented (Phase 5)
   |  Service layer: rules, guardrails, confirms   <- Implemented (Phase 2 core)
   |  Repository layer (SQLAlchemy, user_id scope) <- Implemented (Phases 1-2)
   |  Config, logging, health, error envelope      <- Implemented (Phase 0)
@@ -71,7 +71,8 @@ Alembic revision, deterministic seeding and prompt-injection scanning.
 | Confirmation, placement, history, cancel, SSE | `app/services/orders.py`, `app/api/orders.py` | Implemented |
 | Layer A unit and integration tests | `tests/unit/`, `tests/integration/` | Implemented |
 
-MCP tools are implemented in Phase 3. The Genie agent, the web app and evaluations remain planned.
+MCP tools are implemented in Phase 3 and the Genie agent is implemented in
+Phase 5. The web app and evaluations remain planned.
 
 ## 2. Component responsibilities
 
@@ -132,8 +133,14 @@ MCP tools are implemented in Phase 3. The Genie agent, the web app and evaluatio
 - **MCP server (`app/mcp/`)** — eight tools, typed schemas, bearer auth,
   Origin check, 64 KB body cap, per-user rate limits, error mapping and audit
   log. Implemented in Phase 3.
-- **Genie agent (`app/agent/`)** — LLM loop, system prompt, Tool Gate, SSE
-  events and session persistence. Not implemented.
+- **Genie agent (`app/agent/`)** — implemented in Phase 5: `tool_gate.py`
+  (deterministic gate), `approvals.py` (durable `agent_approvals` lifecycle),
+  `intent.py` (conservative approval/high-value/cancel detectors), `tools.py`
+  (fixed tool specs and JSON-schema validation), `mcp_client.py` (authenticated
+  loopback MCP client), `conversation.py` (persistence, ownership, advisory
+  lock, dedup), `orchestrator.py` (bounded loop and SSE events), `app/llm/`
+  (`LLMProvider`, `GeminiProvider`, `FakeLLMProvider`) and `app/api/agent.py`
+  (conversation, message and real SSE endpoints).
 - **Notifications (`app/notify/`)** — optional n8n webhook after commit. Not
   implemented.
 - **React web app (`web/`)** — streaming chat, cart panel and order tracker. Not
@@ -189,7 +196,7 @@ empties the cart and commits. Order reads compute status with the pure
 simulator and idempotently insert missing `order_events` rows. Blocked
 business outcomes roll back and write an `audit_log` row in a new transaction.
 
-### Planned flow (Phases 3-5)
+### MCP and Genie flow (Phases 3-5, implemented)
 
 ```
 MCP client / Genie
@@ -202,6 +209,8 @@ MCP client / Genie
 
 Genie calls `POST /mcp` on loopback with the signed-in user's token, so the
 agent has exactly the same permissions and limits as an external MCP client.
+Before any tool call, the server-side Tool Gate checks durable approvals,
+confirmation state and explicit user intent. Model text cannot grant approval.
 
 ## 4. Why REST, MCP and Genie share one FastAPI service
 
@@ -247,8 +256,8 @@ agent has exactly the same permissions and limits as an external MCP client.
   reaches it over the Compose network.
 - Canonical tables implemented: users, profiles, api_tokens, restaurants,
   dishes, carts, cart_items, confirmations, orders, order_items, order_events,
-  chat_sessions, chat_messages, audit_log. `agent_runs` and `tool_calls` are
-  planned for Phase 5.
+  chat_sessions, chat_messages, audit_log and Phase 5 `agent_approvals`.
+  Separate `agent_runs` and `tool_calls` tables are not used.
 - Every query on user-owned data is scoped by `user_id`. Foreign ids return
   `NOT_FOUND` or `CONFIRMATION_NOT_FOUND`.
 - Cart and confirmation operations lock the cart row first, then the
@@ -266,9 +275,9 @@ agent has exactly the same permissions and limits as an external MCP client.
 - **The user is identified only by a token.** Auth identity comes from the
   bearer token or session cookie, never from tool or request arguments.
 - **Restaurant and dish text is untrusted data.** Seed-time scanning is
-  implemented and raw descriptions are excluded from REST output. MCP output
-  omission and `<untrusted_data>` wrapping for model input are planned for
-  later phases.
+  implemented and raw descriptions are excluded from REST and MCP output.
+  Phase 5 wraps user messages and prior tool metadata in delimited untrusted
+  blocks, strips delimiter tags and keeps trusted profile data server-side.
 - **External MCP clients are untrusted callers.** Planned: bearer auth, Origin
   check, 64 KB body cap, per-user rate limits and typed error mapping.
 - **PostgreSQL is private.** It stays on the internal network and has no public
@@ -325,15 +334,35 @@ agent has exactly the same permissions and limits as an external MCP client.
 - Blocked rule and confirmation failures write `audit_log` rows with outcome
   `blocked:<ERROR_CODE>` and safe identifiers in a separate transaction.
 
+### Implemented controls (Phase 5)
+
+- Durable Tool Gate in `app/agent/tool_gate.py`: `place_order` requires an
+  exact, unexpired, unconsumed, user- and conversation-bound approval and a
+  valid MCP confirmation; high-value orders also require a separate explicit
+  acknowledgement. The model's `acknowledge_high_value` value is ignored and
+  replaced with backend state. Atomic consumption prevents replay.
+- `cancel_order` is blocked without explicit user cancellation intent.
+- Durable approval state in `agent_approvals` (migration
+  `phase5_agent_approvals`); `preview_order` creates pending approvals and cart
+  changes invalidate them.
+- LLM output and tool arguments are validated against fixed schemas in
+  `app/agent/tools.py`; unknown tools and repeated identical calls are blocked.
+- Prompt-injection controls: versioned system prompt, trusted server-side
+  profile context, delimited untrusted blocks with tag stripping, and safe
+  failure messages. Tool results are structured MCP output only.
+- Agent endpoints enforce ownership (404 for foreign conversations), input
+  length caps, per-user rate limits and structured errors. Conversation turns
+  use PostgreSQL advisory locks; `client_message_id` deduplicates retries and
+  reconnects so orders are not placed twice.
+- Real SSE endpoint emits `message_start`, `assistant_delta`, `tool_call`,
+  `tool_result`, `approval_required`, `message_complete` and `error` events with
+  `event_id` and SSE `id:` lines.
+
 ### Planned controls (later phases)
 
-- Genie Tool Gate and deterministic approval detection.
-- MCP Origin validation, 64 KB request body cap, per-user rate limits and
-  audit-log entries for blocked tool calls are implemented in Phase 3.
 - REST per-user rate limits and request body caps.
 - JSON content type requirement on state-changing requests.
-- MCP cleaned-only output, `<untrusted_data>` wrapping and Genie audit for
-  blocked model actions.
+- Agent-side `audit_log` entries for blocked model actions.
 - Strict CSP and no raw HTML rendering in the frontend.
 - Optional notification webhook and PostgreSQL Row-Level Security.
 
@@ -358,6 +387,13 @@ reference; `.env` is ignored and never enters the image.
 | `HIGH_VALUE_THRESHOLD_INR` | No | `2000` | At least 1 |
 | `CONFIRMATION_TTL_MIN` | No | `5` | 1 to 60 |
 | `MAX_AGENT_STEPS` | No | `8` | 1 to 50 |
+| `AGENT_MAX_OUTPUT_TOKENS` | No | `1024` | 1 to 8192 |
+| `AGENT_TEMPERATURE` | No | `0.2` | 0 to 1 |
+| `AGENT_MAX_INPUT_CHARS` | No | `12000` | 1000 to 200000 |
+| `AGENT_MAX_TOOL_RESULT_CHARS` | No | `6000` | 500 to 50000 |
+| `AGENT_LLM_TIMEOUT_SECONDS` | No | `30` | More than 0, at most 120 |
+| `AGENT_TOOL_TIMEOUT_SECONDS` | No | `15` | More than 0, at most 120 |
+| `AGENT_LLM_MAX_RETRIES` | No | `2` | 0 to 5 |
 | `RATE_LIMIT_LOGIN_PER_MIN` | No | `10` | At least 1 |
 | `RATE_LIMIT_EVAL_TOKEN_PER_MIN` | No | `30` | At least 1 |
 | `RATE_LIMIT_REST_PER_MIN` | No | `120` | At least 1 |
@@ -493,16 +529,41 @@ host-run tool can use `localhost` from `.env`.
 - **Decision: commerce routes return HTTP 200 for successful reads and writes.**
   Existing signup keeps HTTP 201. Errors use the standard envelope and rule-
   specific codes.
+- **Decision: durable approvals in `agent_approvals`.** Approval binds the
+  authenticated user, conversation, exact confirmation id, expiry and
+  high-value state. It supersedes the earlier in-memory gate and survives
+  restarts. Trade-off: an extra table and migration.
+- **Decision: async `LLMProvider` with Gemini adapter and deterministic fake.**
+  `GeminiProvider` uses the official `google-genai` SDK with function
+  declarations, streaming deltas, timeouts, bounded retries and input
+  truncation. Tests never make live model calls; a manually configured key can
+  be checked live outside the test suite.
+- **Decision: agent calls the real `/mcp` endpoint through in-process ASGI with
+  the user's bearer token.** This reuses MCP auth, middleware, schemas and
+  commerce services without a second commerce path. Trade-off: an extra
+  in-process HTTP round trip per tool call.
+- **Decision: approval state changes only from trusted backend code and
+  explicit user messages.** The Gate ignores model text and model-supplied
+  high-value flags. High-value orders require a separate explicit
+  acknowledgement of the total.
+- **Decision: SSE events carry `event`, `event_id` and `data` plus an SSE `id:`
+  line.** `client_message_id` deduplication and per-conversation advisory locks
+  make retries and reconnects safe and prevent double placement.
 
 ## 10. Known limitations and unresolved decisions
 
-### Known limitations (Phase 2)
+### Known limitations (current)
 
-- MCP tools, the Genie agent, the frontend and the evaluation runner are not
-  built yet.
+- The web frontend and the evaluation runner are not built yet.
 - `/mcp` is implemented with Streamable HTTP transport and exactly eight tools.
 - No Caddy service or production deployment files.
-- `agent_runs` and `tool_calls` tables are not in the schema until Phase 5.
+- Agent execution is stored in `chat_messages` and `agent_approvals`; separate
+  `agent_runs` and `tool_calls` tables are not used.
+- Live Gemini calls are verified manually only; automated tests use
+  `FakeLLMProvider`.
+- Agent-side blocked tool calls are logged as structured events, not written
+  to `audit_log`.
+- Agent rate limiting is in-memory and per process, like MCP rate limiting.
 - REST per-user rate limits and request body caps are not enabled yet;
   in-memory per-IP limits cover signup, login and eval token only.
 - Order SSE polls the database every 100 ms per open connection and is intended

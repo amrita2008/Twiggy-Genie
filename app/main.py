@@ -11,6 +11,7 @@ from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 
 from app import __version__
+from app.api.agent import router as agent_router
 from app.api.auth import router as auth_router
 from app.api.cart import router as cart_router
 from app.api.eval import router as eval_router
@@ -22,6 +23,7 @@ from app.config import Settings, get_settings
 from app.db.session import Database
 from app.dependencies import get_app_settings, get_database
 from app.errors import error_response, register_exception_handlers
+from app.llm.interface import GeminiProvider
 from app.logging import configure_logging
 from app.mcp.middleware import MCPGuardMiddleware
 from app.mcp.server import create_mcp_route, create_mcp_server
@@ -65,6 +67,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.settings = resolved_settings
     application.state.database = Database(resolved_settings.sqlalchemy_database_url)
     application.state.mcp_rate_limiter = SlidingWindowLimiter()
+    application.state.agent_rate_limiter = SlidingWindowLimiter()
+    if resolved_settings.gemini_api_key is not None:
+        application.state.llm_provider = GeminiProvider(
+            api_key=resolved_settings.gemini_api_key.get_secret_value(),
+            model=resolved_settings.llm_model,
+            max_retries=resolved_settings.agent_llm_max_retries,
+            max_input_chars=resolved_settings.agent_max_input_chars,
+        )
+    else:
+        application.state.llm_provider = None
     mcp_server = create_mcp_server(
         resolved_settings,
         application.state.database,
@@ -85,6 +97,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_exception_handlers(application)
 
     application.include_router(auth_router)
+    application.include_router(agent_router)
     application.include_router(profile_router)
     application.include_router(eval_router)
     application.include_router(tokens_router)

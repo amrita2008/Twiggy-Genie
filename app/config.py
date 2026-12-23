@@ -63,6 +63,13 @@ class Settings(BaseSettings):
     high_value_threshold_inr: int = Field(default=2000, ge=1)
     confirmation_ttl_min: int = Field(default=5, ge=1, le=60)
     max_agent_steps: int = Field(default=8, ge=1, le=50)
+    agent_max_output_tokens: int = Field(default=1024, ge=1, le=8192)
+    agent_temperature: float = Field(default=0.2, ge=0.0, le=1.0)
+    agent_max_input_chars: int = Field(default=12000, ge=1000, le=200000)
+    agent_max_tool_result_chars: int = Field(default=6000, ge=500, le=50000)
+    agent_llm_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    agent_tool_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+    agent_llm_max_retries: int = Field(default=2, ge=0, le=5)
 
     # Rate limits (requests per minute)
     rate_limit_login_per_min: int = Field(default=10, ge=1)
