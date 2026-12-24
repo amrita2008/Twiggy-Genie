@@ -37,6 +37,18 @@ test: ## Run the pytest suite
 lint: ## Run ruff lint checks
 	$(UV) run --frozen ruff check .
 
+evals: ## Run all evaluation layers (Layer A deterministic)
+	$(UV) run --frozen python -m evals.run_evals --layer A --verbose
+
+evals-layer-a: ## Run Layer A deterministic tests only
+	$(UV) run --frozen python -m evals.run_evals --layer A --verbose
+
+evals-layer-b: ## Run Layer B AI evaluation (requires GEMINI_API_KEY)
+	$(UV) run --frozen python -m evals.run_evals --layer B --verbose
+
+evals-layer-c: ## Run Layer C adversarial evaluation
+	$(UV) run --frozen python -m evals.run_evals --layer C --verbose
+
 format: ## Format code and apply safe lint fixes with ruff
 	$(UV) run --frozen ruff format .
 	$(UV) run --frozen ruff check --fix .
@@ -48,3 +60,5 @@ audit: ## Audit Python dependencies with pip-audit
 	$(UV) run --frozen pip-audit
 
 check: lint typecheck test ## Run lint, typecheck and tests in sequence
+
+evals-all: evals-layer-a evals-layer-c ## Run all deterministic evaluation layers

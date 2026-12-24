@@ -36,5 +36,6 @@ export default defineConfig({
     restoreMocks: true,
     testTimeout: 20000,
     hookTimeout: 20000,
+    exclude: ['node_modules/**', 'tests/e2e/**'],
   },
 })
