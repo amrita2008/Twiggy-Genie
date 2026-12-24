@@ -44,7 +44,10 @@ async def test_pending_approval_is_restored_from_server_after_reload(agent_facto
         assert approval["status"] == "pending"
         assert approval["stage"] == "awaiting_approval"
         assert approval["confirmation_id"] == confirmation_id
-        assert approval["restaurant"] == {"id": approval["restaurant"]["id"], "name": "Safe Kitchen"}
+        assert approval["restaurant"] == {
+            "id": approval["restaurant"]["id"],
+            "name": "Safe Kitchen",
+        }
         assert approval["items"][0]["name"] == "Paneer Bowl"
         assert approval["items"][0]["qty"] == 2
         assert approval["items"][0]["unit_price_inr"] == 200

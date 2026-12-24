@@ -1,0 +1,7 @@
+model: gemini-2.5-flash
+input_token_price_per_1k: 0.00015
+output_token_price_per_1k: 0.0006
+currency: USD
+pricing_source: "Google Gemini API pricing (gemini-2.5-flash)"
+last_verified_date: "2026-12-23"
+note: "Pricing may change; verify against current Google Gemini pricing before relying on cost figures."

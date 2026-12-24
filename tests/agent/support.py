@@ -142,9 +142,7 @@ class AgentUser:
         return await self.client.get(f"/api/agent/conversations/{conversation_id}/history")
 
     async def pending_approval(self, conversation_id: str) -> httpx.Response:
-        return await self.client.get(
-            f"/api/agent/conversations/{conversation_id}/pending-approval"
-        )
+        return await self.client.get(f"/api/agent/conversations/{conversation_id}/pending-approval")
 
 
 async def seed_menu(

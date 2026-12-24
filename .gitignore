@@ -39,3 +39,10 @@ Thumbs.db
 # Local artifacts and downloaded archives
 *.log
 *.zip
+
+# Evaluation results (generated)
+evals/results/
+
+# Playwright generated output
+web/playwright-report/
+web/test-results/

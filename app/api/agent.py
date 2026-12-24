@@ -25,11 +25,11 @@ from app.agent.orchestrator import AgentEvent, AgentOrchestrator
 from app.auth.dependencies import CurrentAuth, extract_request_token
 from app.db.models import Cart, Confirmation, Order
 from app.db.session import Database
-from app.services import orders as order_service
 from app.dependencies import AppSettings, DbSession
 from app.errors import AppError
 from app.llm.interface import LLMProvider
 from app.rate_limit import SlidingWindowLimiter
+from app.services import orders as order_service
 
 logger = structlog.get_logger(__name__)
 
@@ -153,9 +153,7 @@ async def get_pending_approval(
 ) -> PendingApprovalResponse:
     """Return the authoritative latest approval for an owned conversation, if any."""
     await _require_owned_conversation(session, conversation_id, auth.user_id)
-    approval = await get_latest_approval(
-        session, user_id=auth.user_id, session_id=conversation_id
-    )
+    approval = await get_latest_approval(session, user_id=auth.user_id, session_id=conversation_id)
     if approval is None:
         return PendingApprovalResponse(approval=None)
 
@@ -210,9 +208,7 @@ async def get_pending_approval(
             )
         )
         return PendingApprovalResponse(
-            approval=RecoveredApproval(
-                status="used", existing_order_id=existing_order_id, **base
-            )
+            approval=RecoveredApproval(status="used", existing_order_id=existing_order_id, **base)
         )
 
     now = datetime.now(UTC)
@@ -239,7 +235,6 @@ async def get_pending_approval(
     return PendingApprovalResponse(
         approval=RecoveredApproval(status="pending", stage=stage, **base)
     )
-
 
 
 def _provider(request: Request) -> LLMProvider:
