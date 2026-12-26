@@ -216,9 +216,7 @@ async def cleanup_phase2_data(postgres_url: str) -> None:
             p2_groups = select(GroupOrder.id).where(GroupOrder.host_user_id.in_(p2_users))
             eval_groups = select(GroupOrder.id).where(GroupOrder.host_user_id.in_(eval_users))
             # Null out pending_confirmation_id on all group orders before deleting confirmations.
-            await session.execute(
-                update(GroupOrder).values(pending_confirmation_id=None)
-            )
+            await session.execute(update(GroupOrder).values(pending_confirmation_id=None))
             await session.execute(delete(OrderItem).where(OrderItem.order_id.in_(p2_orders)))
             await session.execute(delete(OrderItem).where(OrderItem.order_id.in_(eval_orders)))
             await session.execute(delete(OrderEvent).where(OrderEvent.order_id.in_(p2_orders)))
