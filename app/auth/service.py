@@ -144,7 +144,7 @@ async def create_eval_token(
     lat, lng = centroid if centroid is not None else (None, None)
     user = User(
         id=uuid.uuid4(),
-        email=f"eval-{uuid.uuid4()}@eval.invalid",
+        email=f"eval-{uuid.uuid4()}@example.com",
         password_hash=hash_password(secrets.token_urlsafe(32)),
         is_eval=True,
     )

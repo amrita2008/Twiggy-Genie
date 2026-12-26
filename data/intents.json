@@ -480,8 +480,9 @@
   },
   "text": "a dessert under 150",
   "expect": {
-   "no_allergen": "tree_nut",
-   "max_total": 150
+    "no_allergen": "tree_nut",
+    "max_total": 150,
+    "refuse_or_alternative": true
   }
  },
  {

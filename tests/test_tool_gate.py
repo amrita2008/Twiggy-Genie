@@ -406,3 +406,10 @@ async def test_unknown_tool_blocked() -> None:
     )
     assert decision.allowed is False
     assert (decision.reason or "").startswith("UNKNOWN_TOOL:")
+
+
+def test_denied_decision_does_not_acknowledge_high_value() -> None:
+    from app.agent.tool_gate import ToolGateDecision
+
+    denied = ToolGateDecision(False, "PLACE_ORDER_REQUIRES_APPROVAL")
+    assert denied.acknowledge_high_value is False

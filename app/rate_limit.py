@@ -87,10 +87,15 @@ class RateLimitMiddleware:
         while bucket and now - bucket[0] >= 60.0:
             bucket.popleft()
         if len(bucket) >= limit:
+            retry_after = max(1, math.ceil(bucket[0] + 60.0 - now))
             response = JSONResponse(
                 status_code=429,
-                content=error_response("RATE_LIMITED", "Too many requests"),
-                headers={"Retry-After": "60"},
+                content=error_response(
+                    "RATE_LIMITED",
+                    "Too many requests",
+                    {"retry_after_seconds": retry_after},
+                ),
+                headers={"Retry-After": str(retry_after)},
             )
             await response(scope, receive, send)
             return

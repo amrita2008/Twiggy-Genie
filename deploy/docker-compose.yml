@@ -1,9 +1,11 @@
 name: twiggy-genie
 
-# Phase 0 Compose stack: PostgreSQL and the API.
-# Caddy and the static web build join in Phase 8.
-# Run through the Makefile, or:
+# Production Compose stack: PostgreSQL, FastAPI and Caddy reverse proxy.
+# Run:
 #   docker compose --env-file .env --project-directory . -f deploy/docker-compose.yml up -d --build
+# Then run migrations and seed:
+#   docker compose --env-file .env --project-directory . -f deploy/docker-compose.yml exec -T api alembic upgrade head
+#   docker compose --env-file .env --project-directory . -f deploy/docker-compose.yml run --rm -v ./data:/app/data:ro api python -m scripts.seed
 
 services:
   db:
@@ -31,14 +33,17 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
-      APP_ENV: ${APP_ENV:-dev}
+      APP_ENV: ${APP_ENV:-prod}
+      PORT: "8080"
       # Inside the Compose network the database host is "db".
       DATABASE_URL: postgresql+asyncpg://twiggy:${POSTGRES_PASSWORD}@db:5432/twiggy
     env_file:
       - path: .env
         required: false
+    expose:
+      - "8080"
     ports:
-      # Loopback only for Phase 0 local checks. Caddy fronts the API in production.
+      # Loopback only for local health checks; never public.
       - "127.0.0.1:8080:8080"
     depends_on:
       db:
@@ -62,5 +67,30 @@ services:
       retries: 5
       start_period: 10s
 
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN must be set in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web/dist:/srv/web:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+
 volumes:
   pgdata: {}
+  caddy_data: {}
+  caddy_config: {}

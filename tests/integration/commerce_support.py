@@ -13,7 +13,19 @@ from httpx import AsyncClient, Response
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from app.db.models import AuditLog, Dish, Order, OrderEvent, OrderItem, Restaurant, User
+from app.db.models import (
+    AuditLog,
+    Confirmation,
+    Dish,
+    GroupOrder,
+    GroupOrderItem,
+    GroupOrderParticipant,
+    Order,
+    OrderEvent,
+    OrderItem,
+    Restaurant,
+    User,
+)
 from app.domain.enums import DishKind
 
 DEFAULT_LAT = 12.96801
@@ -199,18 +211,51 @@ async def cleanup_phase2_data(postgres_url: str) -> None:
         async with AsyncSession(engine, expire_on_commit=False) as session:
             p2_users = select(User.id).where(User.email.like("p2-%@example.com"))
             p2_orders = select(Order.id).where(Order.user_id.in_(p2_users))
-            eval_users = select(User.id).where(User.email.like("eval-%@eval.invalid"))
+            eval_users = select(User.id).where(User.email.like("eval-%@example.com"))
             eval_orders = select(Order.id).where(Order.user_id.in_(eval_users))
+            p2_groups = select(GroupOrder.id).where(GroupOrder.host_user_id.in_(p2_users))
+            eval_groups = select(GroupOrder.id).where(GroupOrder.host_user_id.in_(eval_users))
+            # Null out pending_confirmation_id on all group orders before deleting confirmations.
+            await session.execute(
+                update(GroupOrder).values(pending_confirmation_id=None)
+            )
             await session.execute(delete(OrderItem).where(OrderItem.order_id.in_(p2_orders)))
             await session.execute(delete(OrderItem).where(OrderItem.order_id.in_(eval_orders)))
             await session.execute(delete(OrderEvent).where(OrderEvent.order_id.in_(p2_orders)))
             await session.execute(delete(OrderEvent).where(OrderEvent.order_id.in_(eval_orders)))
             await session.execute(delete(Order).where(Order.user_id.in_(p2_users)))
             await session.execute(delete(Order).where(Order.user_id.in_(eval_users)))
+            # Delete confirmations for phase-2 commerce users and eval users.
+            await session.execute(
+                delete(Confirmation).where(
+                    Confirmation.group_order_id.in_(p2_groups)
+                    | Confirmation.group_order_id.in_(eval_groups)
+                    | Confirmation.user_id.in_(p2_users)
+                    | Confirmation.user_id.in_(eval_users)
+                )
+            )
+            await session.execute(
+                delete(GroupOrderItem).where(
+                    GroupOrderItem.group_order_id.in_(p2_groups)
+                    | GroupOrderItem.group_order_id.in_(eval_groups)
+                    | GroupOrderItem.user_id.in_(p2_users)
+                    | GroupOrderItem.user_id.in_(eval_users)
+                )
+            )
+            await session.execute(
+                delete(GroupOrderParticipant).where(
+                    GroupOrderParticipant.group_order_id.in_(p2_groups)
+                    | GroupOrderParticipant.group_order_id.in_(eval_groups)
+                    | GroupOrderParticipant.user_id.in_(p2_users)
+                    | GroupOrderParticipant.user_id.in_(eval_users)
+                )
+            )
+            await session.execute(delete(GroupOrder).where(GroupOrder.host_user_id.in_(p2_users)))
+            await session.execute(delete(GroupOrder).where(GroupOrder.host_user_id.in_(eval_users)))
             await session.execute(delete(AuditLog).where(AuditLog.user_id.in_(p2_users)))
             await session.execute(delete(AuditLog).where(AuditLog.user_id.in_(eval_users)))
             await session.execute(delete(User).where(User.email.like("p2-%@example.com")))
-            await session.execute(delete(User).where(User.email.like("eval-%@eval.invalid")))
+            await session.execute(delete(User).where(User.email.like("eval-%@example.com")))
             await session.execute(delete(Dish).where(Dish.id.like("P2%")))
             await session.execute(delete(Restaurant).where(Restaurant.id.like("P2%")))
             await session.commit()

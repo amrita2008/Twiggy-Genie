@@ -132,7 +132,9 @@ class PreviewOrderOutput(BaseModel):
     total_inr: int = Field(description="Order total in INR.")
     eta_min: int = Field(description="Estimated delivery time in minutes.")
     delivery_address: str = Field(description="Delivery address for this order.")
+    budget_inr: int = Field(description="Effective budget used for this preview.")
     over_budget: bool = Field(description="True when the total is above the budget.")
+    amount_over_inr: int = Field(description="Amount over budget in INR, or 0.")
     requires_high_value_ack: bool = Field(
         description="True when place_order needs acknowledge_high_value=true."
     )

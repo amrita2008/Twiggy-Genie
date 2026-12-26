@@ -8,6 +8,7 @@ import { ExplorePage } from './pages/ExplorePage'
 import { RestaurantPage } from './pages/RestaurantPage'
 import { GeniePage } from './pages/GeniePage'
 import { CartPage } from './pages/CartPage'
+import { GroupOrderPage } from './pages/GroupOrderPage'
 import { OrdersPage } from './pages/OrdersPage'
 import { OrderDetailPage } from './pages/OrderDetailPage'
 import { ProfilePage } from './pages/ProfilePage'
@@ -85,6 +86,22 @@ export function AppRoutes() {
           element={
             <ProtectedRoute>
               <OrderDetailPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="group-order"
+          element={
+            <ProtectedRoute>
+              <GroupOrderPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="group-order/:groupId"
+          element={
+            <ProtectedRoute>
+              <GroupOrderPage />
             </ProtectedRoute>
           }
         />

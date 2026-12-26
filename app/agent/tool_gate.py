@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.tools import ALLOWED_TOOLS
-from app.db.models import AgentApproval, Confirmation
+from app.db.models import AgentApproval, Cart, CartItem, Confirmation, Dish
 
 
 def _utc(value: datetime) -> datetime:
@@ -50,6 +50,9 @@ class ConfirmationSnapshot:
     used_at: datetime | None
     expires_at: datetime
     requires_high_value_ack: bool
+    total_inr: int | None = None
+    budget_inr: int | None = None
+    budget_enforced: bool = False
 
 
 @dataclass(frozen=True)
@@ -70,6 +73,7 @@ def evaluate_place_order(
     approval: ApprovalSnapshot | None,
     other_approval_exists: bool,
     confirmation: ConfirmationSnapshot | None,
+    stated_budget_inr: int | None = None,
     now: datetime | None = None,
 ) -> ToolGateDecision:
     """Pure deterministic decision for ``place_order``."""
@@ -110,6 +114,19 @@ def evaluate_place_order(
     if _utc(confirmation.expires_at) <= current:
         return ToolGateDecision(False, "CONFIRMATION_EXPIRED")
 
+    # A budget constraint from the conversation must match the preview that
+    # created this confirmation. Any add/change/removal makes it stale.
+    if stated_budget_inr is not None:
+        if not confirmation.budget_enforced or confirmation.budget_inr != stated_budget_inr:
+            return ToolGateDecision(False, "BUDGET_CHANGED")
+    elif confirmation.budget_enforced:
+        return ToolGateDecision(False, "BUDGET_CHANGED")
+    if confirmation.budget_enforced:
+        if confirmation.budget_inr is None or confirmation.budget_inr <= 0:
+            return ToolGateDecision(False, "BUDGET_CHANGED")
+        if confirmation.total_inr is not None and confirmation.total_inr > confirmation.budget_inr:
+            return ToolGateDecision(False, "BUDGET_EXCEEDED")
+
     requires_ack = confirmation.requires_high_value_ack or approval.requires_high_value_ack
     if requires_ack and approval.high_value_acked_at is None:
         return ToolGateDecision(False, "HIGH_VALUE_ACK_REQUIRED")
@@ -133,6 +150,7 @@ class ToolGate:
         user_id: uuid.UUID,
         session_id: uuid.UUID,
         explicit_cancel_intent: bool = False,
+        stated_budget_inr: int | None = None,
         now: datetime | None = None,
     ) -> ToolGateDecision:
         if tool_name not in ALLOWED_TOOLS:
@@ -165,17 +183,7 @@ class ToolGate:
                 )
             )
             approval = _snapshot(approval_row)
-            confirmation = (
-                ConfirmationSnapshot(
-                    id=confirmation_row.id,
-                    user_id=confirmation_row.user_id,
-                    used_at=confirmation_row.used_at,
-                    expires_at=_utc(confirmation_row.expires_at),
-                    requires_high_value_ack=confirmation_row.requires_high_value_ack,
-                )
-                if confirmation_row is not None
-                else None
-            )
+            confirmation = _confirmation_snapshot(confirmation_row)
             return evaluate_place_order(
                 requested_confirmation_id=confirmation_id,
                 user_id=user_id,
@@ -183,6 +191,7 @@ class ToolGate:
                 approval=approval,
                 other_approval_exists=other_row is not None,
                 confirmation=confirmation,
+                stated_budget_inr=stated_budget_inr,
                 now=now,
             )
 
@@ -191,7 +200,103 @@ class ToolGate:
                 return ToolGateDecision(False, "CANCEL_ORDER_REQUIRES_EXPLICIT_INTENT")
             return ToolGateDecision(True)
 
+        if stated_budget_inr is not None:
+            if tool_name == "add_to_cart":
+                projected = await _projected_cart_subtotal(session, user_id, arguments)
+                if projected is not None and projected > stated_budget_inr:
+                    return ToolGateDecision(False, "BUDGET_EXCEEDED")
+            elif tool_name == "preview_order":
+                subtotal = await _current_cart_subtotal(session, user_id)
+                if subtotal > stated_budget_inr:
+                    return ToolGateDecision(False, "BUDGET_EXCEEDED")
+
         return ToolGateDecision(True)
+
+
+async def _current_cart_subtotal(session: AsyncSession, user_id: uuid.UUID) -> int:
+    rows = (
+        await session.execute(
+            select(Dish.price_inr, CartItem.qty)
+            .join(Cart, Cart.id == CartItem.cart_id)
+            .join(Dish, Dish.id == CartItem.dish_id)
+            .where(Cart.user_id == user_id)
+        )
+    ).all()
+    return sum(int(price) * int(qty) for price, qty in rows)
+
+
+async def _projected_cart_subtotal(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    arguments: dict[str, Any],
+) -> int | None:
+    """Return the projected cart total for a valid add_to_cart mutation, or None."""
+    dish_id = arguments.get("dish_id")
+    if not isinstance(dish_id, str) or not dish_id:
+        return None
+    dish = await session.get(Dish, dish_id)
+    if dish is None:
+        return None
+    qty = arguments.get("qty", 1)
+    mode = arguments.get("mode", "add")
+    replace_cart = bool(arguments.get("replace_cart", False))
+    if not isinstance(qty, int) or isinstance(qty, bool) or not isinstance(mode, str):
+        return None
+    if mode == "add" and not 1 <= qty <= 20:
+        return None
+    if mode == "set" and not 0 <= qty <= 20:
+        return None
+    if mode not in {"add", "set"}:
+        return None
+
+    cart = await session.scalar(select(Cart).where(Cart.user_id == user_id))
+    existing: dict[str, tuple[int, int]] = {}
+    if cart is not None:
+        if cart.restaurant_id is not None and cart.restaurant_id != dish.restaurant_id:
+            if not replace_cart:
+                # The MCP service rejects the restaurant mismatch before pricing.
+                return None
+        else:
+            rows = (
+                await session.execute(
+                    select(CartItem.dish_id, CartItem.qty, Dish.price_inr)
+                    .join(Dish, Dish.id == CartItem.dish_id)
+                    .where(CartItem.cart_id == cart.id)
+                )
+            ).all()
+            existing = {str(did): (int(item_qty), int(price)) for did, item_qty, price in rows}
+
+    current_qty, _ = existing.get(dish.id, (0, dish.price_inr))
+    if mode == "add":
+        new_qty = current_qty + qty
+        if new_qty > 20:
+            return None
+        existing[dish.id] = (new_qty, dish.price_inr)
+    elif qty == 0:
+        existing.pop(dish.id, None)
+    else:
+        existing[dish.id] = (qty, dish.price_inr)
+    return sum(price * item_qty for item_qty, price in existing.values())
+
+
+def _confirmation_snapshot(row: Confirmation | None) -> ConfirmationSnapshot | None:
+    if row is None:
+        return None
+    snapshot = row.snapshot if isinstance(row.snapshot, dict) else {}
+    raw_budget = snapshot.get("budget_inr")
+    budget_inr = (
+        raw_budget if isinstance(raw_budget, int) and not isinstance(raw_budget, bool) else None
+    )
+    return ConfirmationSnapshot(
+        id=row.id,
+        user_id=row.user_id,
+        used_at=row.used_at,
+        expires_at=_utc(row.expires_at),
+        requires_high_value_ack=row.requires_high_value_ack,
+        total_inr=row.total_inr,
+        budget_inr=budget_inr,
+        budget_enforced=snapshot.get("budget_enforced") is True,
+    )
 
 
 def _snapshot(row: AgentApproval | None) -> ApprovalSnapshot | None:

@@ -14,7 +14,12 @@ from app.config import Settings
 from app.db.models import Cart, CartItem, Dish, Profile, Restaurant
 from app.errors import AppError
 from app.rules.allergen import allergen_allowed
-from app.rules.budget import is_over_budget, requires_high_value_ack
+from app.rules.budget import (
+    effective_budget,
+    is_over_budget,
+    requires_high_value_ack,
+    valid_budget_limit,
+)
 from app.rules.diet import diet_allows_kind
 from app.rules.eta import cart_eta_minutes
 from app.rules.hours import is_restaurant_open
@@ -76,8 +81,9 @@ async def _build_cart_payload(
     *,
     high_value_threshold_inr: int,
     now: datetime,
+    budget_override_inr: int | None = None,
 ) -> dict[str, Any]:
-    budget_inr = profile.default_budget_inr
+    budget_inr = effective_budget(budget_override_inr, profile.default_budget_inr)
     address = delivery_address_for_profile(profile)
     if cart is None:
         return {
@@ -150,9 +156,12 @@ async def view_cart(
     settings: Settings,
     user_id: uuid.UUID,
     *,
+    budget_inr: int | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Return the current cart shape without modifying it."""
+    if not valid_budget_limit(budget_inr):
+        raise errors.invalid_input("budget_inr must be between 1 and 100000")
     current = _as_utc(now)
     profile = await profiles.get_profile(session, user_id)
     cart = await session.scalar(select(Cart).where(Cart.user_id == user_id))
@@ -162,6 +171,7 @@ async def view_cart(
         cart,
         high_value_threshold_inr=settings.high_value_threshold_inr,
         now=current,
+        budget_override_inr=budget_inr,
     )
 
 
@@ -174,9 +184,12 @@ async def add_to_cart(
     qty: int = 1,
     mode: str = "add",
     replace_cart: bool = False,
+    budget_limit_inr: int | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Add, set or remove a dish quantity in the user's cart."""
+    if not valid_budget_limit(budget_limit_inr):
+        raise errors.invalid_input("budget_limit_inr must be between 1 and 100000")
     current = _as_utc(now)
     try:
         cart = await _lock_or_create_cart(session, user_id, current)
@@ -252,7 +265,11 @@ async def add_to_cart(
             cart,
             high_value_threshold_inr=settings.high_value_threshold_inr,
             now=current,
+            budget_override_inr=budget_limit_inr,
         )
+        if budget_limit_inr is not None and payload["subtotal_inr"] > budget_limit_inr:
+            amount_over = payload["subtotal_inr"] - budget_limit_inr
+            raise errors.budget_exceeded(budget_limit_inr, payload["subtotal_inr"], amount_over)
         await session.commit()
         return payload
     except AppError as exc:
@@ -267,6 +284,7 @@ async def add_to_cart(
                 "qty": qty,
                 "mode": mode,
                 "replace_cart": replace_cart,
+                "budget_limit_inr": budget_limit_inr,
             },
         )
         raise

@@ -31,12 +31,17 @@ from app.db.session import Database
 from app.domain.enums import OrderStatus
 from app.errors import AppError
 from app.rules.allergen import allergen_allowed
-from app.rules.budget import amount_over_budget, effective_budget, is_over_budget
+from app.rules.budget import (
+    amount_over_budget,
+    effective_budget,
+    is_over_budget,
+    valid_budget_limit,
+)
 from app.rules.cart_hash import compute_cart_hash
 from app.rules.diet import diet_allows_kind
 from app.rules.eta import cart_eta_minutes, travel_minutes
 from app.rules.hours import is_restaurant_open
-from app.services import audit, errors, profiles
+from app.services import audit, errors, profiles, webhooks
 from app.services.locations import delivery_address_for_profile, distance_to_restaurant
 from app.simulator.state import OrderTimeline, build_order_timeline
 
@@ -160,10 +165,15 @@ async def preview_order(
     user_id: uuid.UUID,
     *,
     budget_inr: int | None = None,
+    enforce_budget: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Validate the current cart and create a single-use confirmation row."""
     current = _as_utc(now)
+    if not valid_budget_limit(budget_inr):
+        raise errors.invalid_input("budget_inr must be between 1 and 100000")
+    if enforce_budget and budget_inr is None:
+        raise errors.invalid_input("An explicit budget_inr is required for enforced budgets")
     try:
         cart = await session.scalar(select(Cart).where(Cart.user_id == user_id).with_for_update())
         profile = await profiles.get_profile(session, user_id)
@@ -171,6 +181,8 @@ async def preview_order(
         budget = effective_budget(budget_inr, profile.default_budget_inr)
         over_budget = is_over_budget(validated.subtotal_inr, budget)
         amount_over = amount_over_budget(validated.subtotal_inr, budget)
+        if enforce_budget and over_budget:
+            raise errors.budget_exceeded(budget, validated.subtotal_inr, amount_over)
         high_value = validated.subtotal_inr > settings.high_value_threshold_inr
         address = delivery_address_for_profile(profile)
         warnings: list[str] = []
@@ -199,6 +211,7 @@ async def preview_order(
         await session.execute(
             delete(Confirmation).where(
                 Confirmation.user_id == user_id,
+                Confirmation.kind == "order",
                 Confirmation.used_at.is_(None),
             )
         )
@@ -224,6 +237,7 @@ async def preview_order(
             "prep_end_min": validated.eta_min - validated.travel_min,
             "delivery_address": address,
             "budget_inr": budget,
+            "budget_enforced": bool(enforce_budget or budget_inr is not None),
             "over_budget": over_budget,
             "amount_over_inr": amount_over,
             "requires_high_value_ack": high_value,
@@ -265,7 +279,7 @@ async def preview_order(
             user_id=user_id,
             tool="preview_order",
             code=exc.code,
-            args={"budget_inr": budget_inr},
+            args={"budget_inr": budget_inr, "enforce_budget": enforce_budget},
         )
         raise
     except Exception:
@@ -294,7 +308,7 @@ async def place_order(
             )
             .with_for_update()
         )
-        if confirmation is None:
+        if confirmation is None or confirmation.kind != "order":
             raise errors.confirmation_not_found()
         if confirmation.used_at is not None:
             existing_order_id = await session.scalar(
@@ -324,10 +338,22 @@ async def place_order(
         validated = await _validate_cart(session, profile, cart, now=current)
         if validated.subtotal_inr != confirmation.total_inr:
             raise errors.confirmation_cart_changed()
+
+        snapshot = confirmation.snapshot if isinstance(confirmation.snapshot, dict) else {}
+        if snapshot.get("budget_enforced") is True:
+            snapshot_budget = snapshot.get("budget_inr")
+            if not isinstance(snapshot_budget, int) or not valid_budget_limit(snapshot_budget):
+                raise errors.invalid_input("Invalid stored budget constraint")
+            if validated.subtotal_inr > snapshot_budget:
+                raise errors.budget_exceeded(
+                    snapshot_budget,
+                    validated.subtotal_inr,
+                    validated.subtotal_inr - snapshot_budget,
+                )
+
         if confirmation.requires_high_value_ack and not acknowledge_high_value:
             raise errors.high_value_ack_required()
 
-        snapshot = confirmation.snapshot if isinstance(confirmation.snapshot, dict) else {}
         snapshot_address = snapshot.get("delivery_address")
         if isinstance(snapshot_address, str) and snapshot_address.strip():
             delivery_address = snapshot_address
@@ -354,6 +380,7 @@ async def place_order(
                     name=dish.name,
                     unit_price_inr=dish.price_inr,
                     qty=qty,
+                    user_id=user_id,
                 )
             )
         session.add(OrderEvent(order_id=order.id, status=OrderStatus.PLACED, at=current))
@@ -365,6 +392,27 @@ async def place_order(
         await session.flush()
         await session.commit()
 
+        # Fire-and-forget webhook for order placed (never blocks)
+        try:
+            import asyncio
+
+            _task = asyncio.ensure_future(
+                webhooks.fire_and_forget(
+                    settings,
+                    "order.placed",
+                    {
+                        "order_id": str(order.id),
+                        "user_id": str(user_id),
+                        "restaurant_id": validated.restaurant.id,
+                        "total_inr": confirmation.total_inr,
+                        "eta_min": confirmation.eta_min,
+                    },
+                )
+            )
+            _ = _task
+        except Exception:
+            pass
+
         items = [
             {
                 "dish_id": dish.id,
@@ -372,6 +420,7 @@ async def place_order(
                 "qty": qty,
                 "unit_price_inr": dish.price_inr,
                 "line_total_inr": dish.price_inr * qty,
+                "user_id": user_id,
             }
             for dish, qty in validated.lines
         ]
@@ -388,6 +437,7 @@ async def place_order(
             "cancelled_at": None,
             "items": items,
             "history": [{"status": OrderStatus.PLACED.value, "at": current}],
+            "group_order_id": None,
         }
     except AppError as exc:
         await session.rollback()
@@ -449,7 +499,9 @@ async def _build_order_payload(
     ).all()
     item_rows = (
         await session.scalars(
-            select(OrderItem).where(OrderItem.order_id == order.id).order_by(OrderItem.dish_id)
+            select(OrderItem)
+            .where(OrderItem.order_id == order.id)
+            .order_by(OrderItem.dish_id, OrderItem.id)
         )
     ).all()
     items = [
@@ -459,6 +511,7 @@ async def _build_order_payload(
             "qty": item.qty,
             "unit_price_inr": item.unit_price_inr,
             "line_total_inr": item.unit_price_inr * item.qty,
+            "user_id": item.user_id,
         }
         for item in item_rows
     ]
@@ -476,6 +529,7 @@ async def _build_order_payload(
         "cancelled_at": order.cancelled_at,
         "items": items,
         "history": history,
+        "group_order_id": order.group_order_id,
     }
 
 
@@ -633,6 +687,26 @@ async def cancel_order(
         await session.flush()
         payload = await _build_order_payload(session, order, settings, now=current)
         await session.commit()
+
+        # Fire-and-forget webhook for order cancelled (never blocks)
+        try:
+            import asyncio
+
+            _task = asyncio.ensure_future(
+                webhooks.fire_and_forget(
+                    settings,
+                    "order.cancelled",
+                    {
+                        "order_id": str(order_id),
+                        "user_id": str(user_id),
+                        "status": "CANCELLED",
+                    },
+                )
+            )
+            _ = _task
+        except Exception:
+            pass
+
         return payload
     except AppError as exc:
         await session.rollback()

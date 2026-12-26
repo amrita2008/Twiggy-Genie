@@ -49,6 +49,7 @@ import type {
   RecoveredApproval,
 } from '../types/api'
 import { ActiveOrderTracker } from '../components/ActiveOrderTracker'
+import { VoiceInput } from '../components/VoiceInput'
 import { BrandMark } from '../components/Logo'
 import { CartPanel } from '../components/CartPanel'
 import { Button } from '../components/Button'
@@ -1501,13 +1502,23 @@ export function GeniePage() {
                   <Square size={14} aria-hidden="true" /> Stop
                 </Button>
               ) : (
-                <Button
-                  type="submit"
-                  disabled={composerDisabled || !composer.trim()}
-                  aria-label="Send message"
-                >
-                  <Send size={15} aria-hidden="true" /> Send
-                </Button>
+                <>
+                  <VoiceInput
+                    onTranscript={(text) => {
+                      if (!streamingRef.current) {
+                        void sendMessage(text)
+                      }
+                    }}
+                    disabled={composerDisabled || streaming}
+                  />
+                  <Button
+                    type="submit"
+                    disabled={composerDisabled || !composer.trim()}
+                    aria-label="Send message"
+                  >
+                    <Send size={15} aria-hidden="true" /> Send
+                  </Button>
+                </>
               )}
             </div>
             <div

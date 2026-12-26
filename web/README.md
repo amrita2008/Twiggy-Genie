@@ -15,7 +15,13 @@ npm run dev
 Open `http://127.0.0.1:5173`.
 
 The dev server proxies `/api`, `/healthz` and `/readyz` to `VITE_API_PROXY_TARGET`
-(default `http://127.0.0.1:8080`). The production build output is `web/build/`.
+(default `http://127.0.0.1:8080`). The production build output is `web/dist/`.
+
+For a separate backend origin (Vercel frontend + Render backend), copy
+`.env.example` to `.env.local` and set `VITE_API_BASE_URL` to the public backend
+base URL (for example `https://YOUR-RENDER-SERVICE.onrender.com`). Leave it
+empty for local development and same-origin deployments. Never put backend
+secrets in `VITE_*` variables.
 
 ## Checks
 

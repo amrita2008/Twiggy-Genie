@@ -153,6 +153,7 @@ export interface OrderItem {
   qty: number
   unit_price_inr: number
   line_total_inr: number
+  user_id?: string | null
 }
 
 export interface OrderEvent {
@@ -181,6 +182,7 @@ export interface Order {
   cancelled_at: string | null
   items: OrderItem[]
   history: OrderEvent[]
+  group_order_id?: string | null
 }
 
 export interface OrderUpdateEvent {
@@ -273,6 +275,66 @@ export type AgentSsePayload =
   | { event: 'approval_required'; event_id: string; data: AgentApprovalData }
   | { event: 'message_complete'; event_id: string; data: AgentMessageComplete }
   | { event: 'error'; event_id: string; data: { code: string; message: string } }
+
+export interface GroupOrderItem {
+  id: string
+  dish_id: string
+  dish_name: string
+  qty: number
+  added_by_user_id: string | null
+  unit_price_inr: number
+  line_total_inr: number
+  spice_level: number
+  kind: string
+}
+
+export interface GroupOrderParticipant {
+  user_id: string
+  role: string
+  joined_at: string
+}
+
+export interface GroupOrderResponse {
+  group_order_id: string
+  status: string
+  host_user_id: string
+  is_host: boolean
+  participants: GroupOrderParticipant[]
+  items: GroupOrderItem[]
+  total_inr: number
+  created_at: string
+  order_id?: string | null
+}
+
+export interface GroupOrderPreviewResponse {
+  group_order_id: string
+  confirmation_id: string
+  expires_at: string
+  summary: string
+  subtotal_inr: number
+  total_inr: number
+  eta_min: number
+  delivery_address: string
+  budget_inr: number
+  over_budget: boolean
+  amount_over_inr: number
+  requires_high_value_ack: boolean
+  warnings: string[]
+  item_count: number
+  participants: number
+  instructions_for_assistant: string
+}
+
+export interface GroupOrderUpdate {
+  group_id: string
+  status: string
+  host_user_id: string
+  is_host: boolean
+  order_id?: string | null
+  participant_count: number
+  items: GroupOrderItem[]
+  total_inr: number
+}
 
 export interface ApiErrorBody {
   error: {

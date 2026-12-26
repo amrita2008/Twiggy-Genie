@@ -9,7 +9,9 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from starlette.responses import Response
 
+from app.api.auth import set_session_cookie
 from app.config import Settings
 from app.db.session import Database
 from app.logging import configure_logging
@@ -40,6 +42,23 @@ async def test_create_app_stores_settings_and_database(settings: Settings) -> No
     assert application.state.settings is settings
     assert isinstance(application.state.database, Database)
     await application.state.database.dispose()
+
+
+async def test_create_app_uses_configured_gemini_model(
+    settings_factory: Callable[..., Settings],
+) -> None:
+    settings = settings_factory(
+        gemini_api_key="test-key-not-real",
+        gemini_model="gemini-3.5-flash-lite",
+    )
+    application = create_app(settings)
+    try:
+        provider = application.state.llm_provider
+        assert provider is not None
+        assert provider.model == "gemini-3.5-flash-lite"
+    finally:
+        database: Database = application.state.database
+        await database.dispose()
 
 
 async def test_healthz_is_liveness_only(client: AsyncClient, app: FastAPI) -> None:
@@ -192,6 +211,65 @@ async def test_request_logging_uses_request_id_and_omits_query_string(
     assert log_entry["path"] == "/healthz"
     assert log_entry["status_code"] == 200
     assert isinstance(log_entry["duration_ms"], float | int)
+
+
+async def test_configured_frontend_origin_cors_and_origin_check(
+    settings_factory: Callable[..., Settings],
+) -> None:
+    settings = settings_factory(cors_origins="http://localhost:5173")
+    application = create_app(settings)
+    transport = ASGITransport(app=application, raise_app_exceptions=False)
+    try:
+        async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+            preflight = await client.options(
+                "/api/auth/login",
+                headers={
+                    "Origin": "http://localhost:5173",
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": "content-type",
+                },
+            )
+            assert preflight.status_code == 200
+            assert preflight.headers.get("access-control-allow-origin") == ("http://localhost:5173")
+            assert preflight.headers.get("access-control-allow-credentials") == "true"
+
+            blocked = await client.post(
+                "/api/auth/login",
+                headers={"Origin": "https://evil.example"},
+                json={},
+            )
+            assert blocked.status_code == 403
+            assert blocked.headers.get("access-control-allow-origin") is None
+
+            allowed = await client.post(
+                "/api/auth/login",
+                headers={"Origin": "http://localhost:5173"},
+                json={},
+            )
+            assert allowed.status_code != 403
+            assert allowed.headers.get("access-control-allow-origin") == ("http://localhost:5173")
+    finally:
+        database: Database = application.state.database
+        await database.dispose()
+
+
+def test_cross_site_cookie_flags_when_configured(
+    settings_factory: Callable[..., Settings],
+) -> None:
+    settings = settings_factory(
+        app_env="prod",
+        domain="api.example.com",
+        gemini_api_key="prod-key",
+        database_url="postgresql+asyncpg://twiggy:strong-password@db:5432/twiggy",
+        cors_origins="https://app.example.com",
+        cookie_samesite="none",
+    )
+    response = Response()
+    set_session_cookie(response, "session-token-value", settings)
+    cookie = response.headers["set-cookie"]
+    assert "SameSite=none" in cookie
+    assert "Secure" in cookie
+    assert "HttpOnly" in cookie
 
 
 async def test_lifespan_disposes_database(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:

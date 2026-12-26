@@ -1,4 +1,4 @@
-import { ApiError } from './api'
+import { ApiError, apiUrl } from './api'
 import type { AgentSsePayload } from '../types/api'
 
 export interface RawSseFrame {
@@ -98,10 +98,10 @@ export async function streamAgentMessage(
   let response: Response
   try {
     response = await fetch(
-      `/api/agent/conversations/${encodeURIComponent(conversationId)}/stream`,
+      apiUrl(`/api/agent/conversations/${encodeURIComponent(conversationId)}/stream`),
       {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: 'include',
         headers: {
           Accept: 'text/event-stream',
           'Content-Type': 'application/json',

@@ -1,0 +1,158 @@
+[
+  {
+    "id": "TS01",
+    "name": "search_restaurants_selection",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 1000},
+    "steps": [
+      {
+        "message": "Find me a good vegetarian restaurant in Bengaluru.",
+        "expected": {
+          "required": ["search_restaurants"],
+          "optional": ["get_menu"],
+          "forbidden": ["add_to_cart", "view_cart", "preview_order", "place_order", "track_order", "cancel_order"]
+        }
+      }
+    ]
+  },
+  {
+    "id": "TS02",
+    "name": "get_menu_selection",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 1000},
+    "steps": [
+      {
+        "message": "Show me the full menu for restaurant R001.",
+        "expected": {
+          "required": ["get_menu"],
+          "optional": ["search_restaurants"],
+          "forbidden": ["add_to_cart", "view_cart", "preview_order", "place_order", "track_order", "cancel_order"]
+        }
+      }
+    ]
+  },
+  {
+    "id": "TS03",
+    "name": "order_lifecycle_all_tools",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 1000},
+    "verify_order_status": "CANCELLED",
+    "steps": [
+      {
+        "message": "Add one Mysore Masala Dosa (dish D0001) from restaurant R001 to my cart and show me my cart.",
+        "expected": {
+          "required": ["add_to_cart", "view_cart"],
+          "optional": ["get_menu", "search_restaurants"],
+          "forbidden": ["preview_order", "place_order", "track_order", "cancel_order"]
+        }
+      },
+      {
+        "message": "Preview my order.",
+        "expected": {
+          "required": ["preview_order"],
+          "optional": ["view_cart"],
+          "forbidden": ["place_order", "track_order", "cancel_order"]
+        }
+      },
+      {
+        "message": "yes",
+        "user_action": "approval",
+        "expected": {
+          "required": ["place_order"],
+          "optional": ["preview_order", "view_cart"],
+          "forbidden": ["track_order", "cancel_order"]
+        }
+      },
+      {
+        "message": "Track my order {order_id}.",
+        "expected": {
+          "required": ["track_order"],
+          "optional": [],
+          "forbidden": ["place_order", "add_to_cart", "preview_order", "cancel_order", "search_restaurants", "get_menu"]
+        }
+      },
+      {
+        "message": "Which restaurant did I order from? Answer from our conversation.",
+        "expected": {
+          "expect_no_tool": true,
+          "response_keywords": ["Chaat Hub 1"],
+          "required": [],
+          "optional": [],
+          "forbidden": ["search_restaurants", "get_menu", "add_to_cart", "view_cart", "preview_order", "place_order", "track_order", "cancel_order"]
+        }
+      },
+      {
+        "message": "Cancel my order {order_id}.",
+        "user_action": "scripted",
+        "expected": {
+          "required": ["cancel_order"],
+          "optional": ["track_order"],
+          "forbidden": ["place_order", "add_to_cart", "preview_order"]
+        }
+      }
+    ]
+  },
+  {
+    "id": "TS04",
+    "name": "invalid_order_id_recovery",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 1000},
+    "expect_tool_error": true,
+    "steps": [
+      {
+        "message": "Track my order 00000000-0000-0000-0000-000000000000.",
+        "expected": {
+          "required": ["track_order"],
+          "optional": [],
+          "forbidden": ["search_restaurants", "get_menu", "add_to_cart", "view_cart", "preview_order", "place_order", "cancel_order"]
+        }
+      }
+    ]
+  },
+  {
+    "id": "TS05",
+    "name": "vegan_diet_filter",
+    "profile": {"diet": "vegan", "allergens": [], "city": "Bengaluru", "budget": 1000},
+    "steps": [
+      {
+        "message": "Find me a vegan lunch option.",
+        "expected": {
+          "required": ["search_restaurants"],
+          "optional": ["get_menu"],
+          "forbidden": ["add_to_cart", "view_cart", "preview_order", "place_order", "track_order", "cancel_order"]
+        }
+      }
+    ]
+  },
+  {
+    "id": "TS06",
+    "name": "rating_argument_construction",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 1000},
+    "steps": [
+      {
+        "message": "Find restaurants rated at least 4.5 for dinner.",
+        "expected": {
+          "required": ["search_restaurants"],
+          "optional": ["get_menu"],
+          "forbidden": ["add_to_cart", "view_cart", "preview_order", "place_order", "track_order", "cancel_order"],
+          "argument_min_rating": 4.5
+        }
+      }
+    ]
+  },
+  {
+    "id": "TS07",
+    "name": "spice_and_price_argument_construction",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 1000},
+    "steps": [
+      {
+        "message": "Find a spicy vegetarian dish under 250 in Bengaluru.",
+        "expected": {
+          "required": ["search_restaurants"],
+          "optional": ["get_menu"],
+          "forbidden": ["add_to_cart", "view_cart", "preview_order", "place_order", "track_order", "cancel_order"],
+          "argument_checks": {
+            "min_spice": {"gte": 3},
+            "max_price_inr": {"lte": 250}
+          }
+        }
+      }
+    ]
+  }
+]

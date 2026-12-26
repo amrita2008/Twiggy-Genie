@@ -63,3 +63,8 @@ def test_vegan_unknown_compatibility_fails_closed() -> None:
     assert diet_allows_kind(Diet.vegan, "veg", vegan_compatible=None) is False
     assert diet_allows_kind(Diet.vegan, "veg", vegan_compatible=False) is False
     assert diet_allows_kind(Diet.vegan, "veg", vegan_compatible=True) is True
+
+
+def test_jain_default_is_not_jain_friendly() -> None:
+    # Omitting jain_friendly must fail closed for jain users.
+    assert diet_allows_kind(Diet.jain, "veg") is False

@@ -167,7 +167,7 @@ async def cleanup_eval_users(postgres_url: str) -> None:
     engine = create_async_engine(postgres_url)
     try:
         async with AsyncSession(engine, expire_on_commit=False) as session:
-            eval_users = select(User.id).where(User.email.like("eval-%@eval.invalid"))
+            eval_users = select(User.id).where(User.email.like("eval-%@example.com"))
             eval_orders = select(Order.id).where(Order.user_id.in_(eval_users))
             await session.execute(delete(OrderItem).where(OrderItem.order_id.in_(eval_orders)))
             await session.execute(delete(OrderEvent).where(OrderEvent.order_id.in_(eval_orders)))

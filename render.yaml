@@ -1,0 +1,28 @@
+# Render Blueprint for the Twiggy Genie backend (Free Docker Web Service).
+# Secrets are not stored here: set them in the Render dashboard.
+services:
+  - type: web
+    name: twiggy-genie-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeploy: false
+    envVars:
+      - key: APP_ENV
+        value: prod
+      - key: PORT
+        value: "10000"
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: COOKIE_SAMESITE
+        value: none
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DOMAIN
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false

@@ -23,3 +23,12 @@ def is_over_budget(total_inr: int, budget_inr: int) -> bool:
 def requires_high_value_ack(total_inr: int, threshold_inr: int) -> bool:
     """Return True when the total is strictly above the high-value threshold."""
     return total_inr > threshold_inr
+
+
+def valid_budget_limit(budget_inr: int | None) -> bool:
+    """Validate an authoritative budget limit supplied to a service call."""
+    return budget_inr is None or (
+        isinstance(budget_inr, int)
+        and not isinstance(budget_inr, bool)
+        and 1 <= budget_inr <= 100_000
+    )

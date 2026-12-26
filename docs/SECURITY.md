@@ -117,7 +117,10 @@ the controls still planned for later phases. See `docs/ARCHITECTURE.md` section
 - In-memory rate limiting is per process. REST per-user limits and request body
   caps remain planned for later phases. MCP has per-user rate limits and a 64 KB
   request body cap.
-- Session cookies use `HttpOnly`, `Secure` in production and `SameSite=Lax`.
+- Session cookies use `HttpOnly`, `Secure` in production. `SameSite=Lax` is
+  the default; `SameSite=None` is allowed only with `APP_ENV=prod` over HTTPS
+  for a separate frontend origin, and only together with explicit
+  `CORS_ORIGINS`.
 
 ## Implemented in Phase 3
 
@@ -406,6 +409,33 @@ the controls still planned for later phases. See `docs/ARCHITECTURE.md` section
   restored after a reload.
 - Production CSP and security headers remain planned for the Caddy phase.
 
+## Deployment controls (Render + Neon + Vercel preparation)
+
+- **Explicit browser CORS.** `CORS_ORIGINS` is a comma-separated list of exact
+  origins. Wildcards, credentials in URLs and paths are rejected. Production
+  requires public `https` origins. Credentials are allowed only for those
+  origins; `Authorization`, `Content-Type`, `Accept` and `X-Request-ID`
+  headers are permitted. Local development origins are configured the same
+  way.
+- **State-changing Origin check.** The existing Origin check also accepts the
+  configured `CORS_ORIGINS`; all other cross-origin state changes still return
+  `403 FORBIDDEN`.
+- **MCP Origin stays separate.** The MCP endpoint continues to accept only the
+  configured `DOMAIN` (or no Origin for non-browser clients). Browser CORS
+  origins do not grant MCP access.
+- **Cross-site cookies are opt-in.** `COOKIE_SAMESITE=none` is accepted only
+  in production with `Secure` cookies. It is needed only when the frontend and
+  backend are on different sites (Vercel + Render).
+- **Database URLs stay secret.** `DATABASE_URL` remains a `SecretStr`, is never
+  logged, and is normalized for asyncpg without printing credentials. Neon
+  `sslmode` is mapped to asyncpg `ssl`; unknown TLS modes fail instead of
+  silently removing TLS.
+- **No frontend secrets.** Only `VITE_API_BASE_URL` (a public URL) is exposed
+  to the browser. `GEMINI_API_KEY` stays server-side.
+- **Single process, no competing migrations.** The container runs one Alembic
+  upgrade and one Uvicorn worker. The proxy and container use SIGTERM with
+  graceful shutdown.
+
 ## Planned for later phases
 
 - Per-user REST rate limits and request size caps.
@@ -414,3 +444,92 @@ the controls still planned for later phases. See `docs/ARCHITECTURE.md` section
 - Optional PostgreSQL Row-Level Security as defence in depth.
 - Optional notification webhook after commit.
 - Evals and deployment.
+
+## Implemented in Phase 9B
+
+### Group ordering security
+
+- **Invitation tokens**: `secrets.token_urlsafe(32)` (256-bit entropy, unguessable). Validated server-side on every operation. Expiring (configurable TTL) and revocable (status change).
+- **Host/participant roles**: HOST (creator) and PARTICIPANT (joined via token). Only HOST can close, preview, and place. Only PARTICIPANT can add/remove their own items.
+- **Item ownership**: Each `GroupOrderItem` has a `user_id` FK. Only the item owner can update or remove their item. Cross-user modification returns `UNAUTHORIZED`.
+- **Membership validation**: Every database operation checks that the user is a registered participant with `left_at IS NULL`. Non-members return `UNAUTHORIZED`.
+- **Diet/allergen enforcement**: `add_group_item` validates the dish against the adding user's profile diet and allergens. Unsafe items return `DIET_CONFLICT` or `ALLERGEN_CONFLICT`.
+- **Budget enforcement**: `preview_group_order` checks the group total against the host's budget. Over-budget returns a warning; enforced budget returns `BUDGET_EXCEEDED`.
+- **Group final placement (GAP)**: No REST endpoint exists for group placement. `app/services/group_orders.py::place_group_order` exists but only sets `group.status = 'placed'`; it does not create an Order, validate a confirmation, or enforce budget/high-value checks. The claimed confirmation-protocol reuse and high-value acknowledgement were not present in the implemented API and must be built before release.
+- **SSE authorization**: `GET /api/group-orders/{id}/stream` validates authentication and participant membership before the stream opens and again on every 500 ms poll. The payload contains only group items, totals, status and user IDs/roles. The frontend now consumes this stream with `EventSource` and ignores duplicate payloads.
+- **Privacy**: Participants cannot access other participants' private profiles or personal carts. Only user IDs and roles are exposed in group views.
+
+### Voice ordering security
+
+- **No new attack surface**: Voice input transcribes to text and feeds into the existing `sendMessage()` pipeline. No new endpoints or tools.
+- **Untrusted input**: Transcribed speech is treated as untrusted user input. It goes through the same Genie agent flow with all safety checks.
+- **No automatic placement**: Voice input never triggers order placement. The user must explicitly send the message and approve the order.
+- **Adapter pattern**: Speech provider is swappable without changing the safety pipeline.
+
+### Classification of controls
+
+| Control | Classification |
+|---|---|
+| Invitation token generation | Implemented and tested |
+| Host/participant role enforcement | Implemented and tested |
+| Item ownership checks | Implemented and tested |
+| Group membership validation | Implemented and tested |
+| Diet enforcement in group items | Implemented and tested |
+| Allergen enforcement in group items | Implemented and tested |
+| Budget enforcement in group preview | Implemented and tested |
+| Confirmation protocol reuse for group placement | NOT IMPLEMENTED |
+| High-value acknowledgement for group placement | NOT IMPLEMENTED |
+| SSE authentication and membership | Implemented and tested (Phase 11 local verification) |
+| Voice input safety pipeline | Implemented and covered by code review/typecheck; no browser E2E |
+| Group ordering frontend UI | PARTIAL: create/join/cart/close/preview + EventSource; no final placement flow |
+| Group ordering SSE | Implemented as 500 ms server polling forwarded via SSE; emits only when serialized state changes; verified locally |
+
+### Phase 11 audit finding: REST per-user rate limit not enforced
+
+- `RATE_LIMIT_REST_PER_MIN` exists in `app/config.py`, but
+  `app/rate_limit.py::_PATH_LIMITS` only enforces per-IP limits on
+  `POST /api/auth/signup`, `POST /api/auth/login` and `POST /api/eval/token`.
+- A 125-request burst from one authenticated user all returned HTTP 200
+  (see `evals/results/phase11_loadtest.json`). Per-user MCP (120/min) and chat
+  (20/min) limits are enforced separately. REST per-user limits and REST body
+  caps remain NOT IMPLEMENTED.
+- Validation: auth endpoints are rate limited per IP; MCP per-user limit is
+  enforced by the MCP middleware; SSE streams require authentication and scope
+  by `user_id`/participant membership.
+
+## Implemented in Phase 12
+
+### REST per-user rate limiting
+
+- `RATE_LIMIT_REST_PER_MIN` (default 120, configurable via settings) is now
+  enforced for authenticated REST requests through `get_current_auth`.
+- Identity comes from the authenticated user ID only. IP-based limits on auth
+  endpoints and MCP/chat limits remain separate. No double counting.
+- `429 RATE_LIMITED` with `Retry-After` header. Health and readiness endpoints
+  are excluded (no auth dependency).
+- In-memory, per-process. Multi-worker deployments need shared state.
+
+### Group order final placement
+
+- Closed group orders can be placed via `POST /api/group-orders/{group_id}/place`
+  after explicit organizer approval (`approve: true`).
+- Single-use expiring confirmation bound to group, host, and canonical content/
+  price hash. Hash mismatch returns `CONFIRMATION_CART_CHANGED`.
+- Separate high-value acknowledgement required for totals strictly above
+  ₹2,000, with the exact total in `acknowledge_high_value_total_inr`.
+- Atomic placement: locks group and confirmation rows. One order per group
+  (unique `orders.group_order_id`). Already-placed retry returns 409 with
+  `existing_order_id`.
+- Participant attribution preserved in `order_items.user_id`.
+- SSE emits only after commit. Failed placements roll back and keep the
+  confirmation usable.
+- Ordinary and group confirmations reject cross-use (`CONFIRMATION_NOT_FOUND`).
+
+### Updated control classifications
+
+| Control | Classification |
+|---|---|
+| Confirmation protocol reuse for group placement | Implemented and tested |
+| High-value acknowledgement for group placement | Implemented and tested |
+| REST per-user rate limiting | Implemented and tested |
+| Group ordering frontend placement flow | Implemented (approval + high-value checkboxes, backend-only success) |

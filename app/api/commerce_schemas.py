@@ -136,6 +136,7 @@ class OrderItemResponse(BaseModel):
     qty: int
     unit_price_inr: int
     line_total_inr: int
+    user_id: uuid.UUID | None = None
 
 
 class OrderEventResponse(BaseModel):
@@ -156,3 +157,4 @@ class OrderResponse(BaseModel):
     cancelled_at: datetime | None
     items: list[OrderItemResponse]
     history: list[OrderEventResponse]
+    group_order_id: uuid.UUID | None = None

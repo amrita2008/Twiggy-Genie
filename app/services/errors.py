@@ -86,6 +86,45 @@ def high_value_ack_required() -> AppError:
     )
 
 
+def high_value_ack_mismatch(total_inr: int) -> AppError:
+    return AppError(
+        "HIGH_VALUE_ACK_MISMATCH",
+        "High-value acknowledgement total does not match the order total",
+        status_code=403,
+        details={"total_inr": total_inr},
+    )
+
+
+def approval_required() -> AppError:
+    return AppError(
+        "APPROVAL_REQUIRED",
+        "Explicit organizer approval is required",
+        status_code=403,
+    )
+
+
+def group_already_placed(existing_order_id: str) -> AppError:
+    return AppError(
+        "GROUP_ORDER_ALREADY_PLACED",
+        "Group order was already placed",
+        status_code=409,
+        details={"existing_order_id": existing_order_id},
+    )
+
+
+def budget_exceeded(budget_inr: int, total_inr: int, amount_over_inr: int) -> AppError:
+    return AppError(
+        "BUDGET_EXCEEDED",
+        "Total exceeds the user's stated budget",
+        status_code=409,
+        details={
+            "budget_inr": budget_inr,
+            "total_inr": total_inr,
+            "amount_over_inr": amount_over_inr,
+        },
+    )
+
+
 def order_not_cancellable() -> AppError:
     return AppError(
         "ORDER_NOT_CANCELLABLE",

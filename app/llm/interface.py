@@ -8,11 +8,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import re
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -22,6 +26,7 @@ class LLMToolCall:
     name: str
     arguments: dict[str, Any] = field(default_factory=dict)
     id: str | None = None
+    thought_signature: Any = None
 
 
 @dataclass
@@ -107,7 +112,7 @@ class GeminiProvider(LLMProvider):
         self,
         *,
         api_key: str,
-        model: str = "gemini-2.5-flash",
+        model: str = "gemini-3.5-flash-lite",
         max_retries: int = 2,
         max_input_chars: int = 12000,
         retry_base_seconds: float = 0.25,
@@ -137,7 +142,8 @@ class GeminiProvider(LLMProvider):
                                 id=call.id,
                                 name=call.name,
                                 args=call.arguments,
-                            )
+                            ),
+                            thought_signature=call.thought_signature,
                         )
                     )
                 if message.text:
@@ -207,7 +213,9 @@ class GeminiProvider(LLMProvider):
 
         attempts = self._max_retries + 1
         last_code = "LLM_PROVIDER_ERROR"
+        last_exc: Exception | None = None
         for attempt in range(attempts):
+            last_exc = None
             try:
                 return await asyncio.wait_for(
                     self._generate_once(
@@ -222,10 +230,19 @@ class GeminiProvider(LLMProvider):
                 last_code = "LLM_TIMEOUT"
             except Exception as exc:
                 last_code = _error_code(exc)
+                last_exc = exc
+                logger.warning(
+                    "llm_provider_exception type=%s status=%s detail=%s",
+                    type(exc).__name__,
+                    getattr(exc, "status_code", None) or getattr(exc, "code", None),
+                    str(exc)[:1500],
+                )
                 if not _is_retryable(exc):
                     break
             if attempt < attempts - 1:
-                await asyncio.sleep(self._retry_base_seconds * (2**attempt))
+                await asyncio.sleep(
+                    _retry_delay(last_exc, attempt, self._retry_base_seconds, last_code)
+                )
         return LLMResponse(finish_reason="error", error_code=last_code)
 
     async def _generate_once(
@@ -264,18 +281,24 @@ class GeminiProvider(LLMProvider):
             if chunk_text:
                 text_parts.append(chunk_text)
                 await on_delta(chunk_text)
-            for call in getattr(chunk, "function_calls", None) or []:
+            part_signatures = _part_thought_signatures(chunk)
+            for index, call in enumerate(getattr(chunk, "function_calls", None) or []):
                 call_id = getattr(call, "id", None) or uuid.uuid4().hex
                 args = getattr(call, "args", None) or {}
+                signature = part_signatures[index] if index < len(part_signatures) else None
                 existing = calls.get(call_id)
                 if existing is None:
                     calls[call_id] = LLMToolCall(
                         name=str(getattr(call, "name", "")),
                         arguments=dict(args) if isinstance(args, dict) else {},
                         id=call_id,
+                        thought_signature=signature,
                     )
-                elif isinstance(args, dict) and args:
-                    existing.arguments.update(args)
+                else:
+                    if isinstance(args, dict) and args:
+                        existing.arguments.update(args)
+                    if signature and existing.thought_signature is None:
+                        existing.thought_signature = signature
             reason = getattr(chunk, "finish_reason", None)
             if reason is not None:
                 finish_reason = _finish_reason(reason)
@@ -294,7 +317,8 @@ class GeminiProvider(LLMProvider):
     def _normalise_response(self, response: Any) -> LLMResponse:
         text = getattr(response, "text", None) or ""
         tool_calls: list[LLMToolCall] = []
-        for call in getattr(response, "function_calls", None) or []:
+        part_signatures = _part_thought_signatures(response)
+        for index, call in enumerate(getattr(response, "function_calls", None) or []):
             call_id = getattr(call, "id", None) or uuid.uuid4().hex
             args = getattr(call, "args", None)
             if isinstance(args, str):
@@ -307,6 +331,9 @@ class GeminiProvider(LLMProvider):
                     name=str(getattr(call, "name", "") or ""),
                     arguments=dict(args) if isinstance(args, dict) else {},
                     id=call_id,
+                    thought_signature=(
+                        part_signatures[index] if index < len(part_signatures) else None
+                    ),
                 )
             )
         usage_meta = getattr(response, "usage_metadata", None)
@@ -335,6 +362,17 @@ class GeminiProvider(LLMProvider):
         return response
 
 
+def _part_thought_signatures(response: Any) -> list[Any]:
+    """Return thought signatures for function-call parts, in part order."""
+    signatures: list[Any] = []
+    for candidate in getattr(response, "candidates", None) or []:
+        content = getattr(candidate, "content", None)
+        for part in getattr(content, "parts", None) or []:
+            if getattr(part, "function_call", None) is not None:
+                signatures.append(getattr(part, "thought_signature", None))
+    return signatures
+
+
 def _finish_reason(reason: Any) -> str:
     if reason is None:
         return "stop"
@@ -361,6 +399,31 @@ def _error_code(exc: Exception) -> str:
     if status == 429:
         return "LLM_RATE_LIMITED"
     return "LLM_PROVIDER_ERROR"
+
+
+def _retry_delay(
+    exc: Exception | None,
+    attempt: int,
+    base_seconds: float,
+    error_code: str,
+) -> float:
+    """Compute bounded exponential backoff, honouring provider RetryInfo when present."""
+    if base_seconds <= 0:
+        return 0.0
+    delay = base_seconds * (2**attempt)
+    parsed: float | None = None
+    if exc is not None:
+        text = str(exc)
+        match = re.search(
+            r"['\"]retryDelay['\"]\s*:\s*['\"](\d+(?:\.\d+)?)s['\"]", text
+        ) or re.search(r"retry in (\d+(?:\.\d+)?)s", text, re.IGNORECASE)
+        if match:
+            parsed = float(match.group(1)) + 0.5
+    if parsed is not None:
+        return min(max(delay, parsed), 120.0)
+    if error_code == "LLM_RATE_LIMITED":
+        delay = max(delay, base_seconds * 4 * (2**attempt))
+    return min(delay, 120.0)
 
 
 def _clean_schema(schema: dict[str, Any]) -> dict[str, Any]:

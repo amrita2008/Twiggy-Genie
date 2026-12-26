@@ -54,7 +54,7 @@ class _FakeModels:
 def _provider(models: Any, *, max_retries: int = 0, max_input_chars: int = 12000) -> GeminiProvider:
     provider = GeminiProvider(
         api_key="test-key-not-real",
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         max_retries=max_retries,
         max_input_chars=max_input_chars,
         retry_base_seconds=0.0,
@@ -84,7 +84,7 @@ async def test_gemini_text_response_normalised_without_network() -> None:
     assert result.text == "Hello from Gemini"
     assert result.usage == {"prompt_tokens": 10, "completion_tokens": 4}
     assert result.tool_calls == []
-    assert models.calls[0]["model"] == "gemini-2.5-flash"
+    assert models.calls[0]["model"] == "gemini-3.5-flash-lite"
     assert models.calls[0]["config"].max_output_tokens == 256
 
 
@@ -300,3 +300,200 @@ async def test_fake_provider_exhausted_returns_structured_error() -> None:
         timeout_seconds=1.0,
     )
     assert result == LLMResponse(text="", finish_reason="error", error_code="LLM_INVALID_RESPONSE")
+
+
+async def test_gemini_multiple_tool_calls_normalised_with_signatures() -> None:
+    call_a = SimpleNamespace(id="call-a", name="view_cart", args={})
+    call_b = SimpleNamespace(id="call-b", name="get_menu", args='{"restaurant_id": "R001"}')
+    part_a = SimpleNamespace(function_call=call_a, thought_signature=b"sig-a")
+    part_b = SimpleNamespace(function_call=call_b, thought_signature=b"sig-b")
+    raw = SimpleNamespace(
+        text=None,
+        function_calls=[call_a, call_b],
+        usage_metadata=None,
+        finish_reason="TOOL_CALLS",
+        candidates=[SimpleNamespace(content=SimpleNamespace(parts=[part_a, part_b]))],
+    )
+    provider = _provider(_FakeModels(response=raw))
+    result = await provider.generate(
+        system_prompt="s",
+        messages=[LLMMessage(role="user", text="check cart and menu")],
+        tools=[_SPEC],
+        max_output_tokens=256,
+        temperature=0.2,
+        timeout_seconds=5.0,
+    )
+    assert [call.name for call in result.tool_calls] == ["view_cart", "get_menu"]
+    assert result.tool_calls[1].arguments == {"restaurant_id": "R001"}
+    assert [call.thought_signature for call in result.tool_calls] == [b"sig-a", b"sig-b"]
+
+
+async def test_gemini_streaming_multiple_tool_calls_keep_signatures() -> None:
+    call = SimpleNamespace(id="call-stream", name="view_cart", args={})
+    part = SimpleNamespace(function_call=call, thought_signature=b"stream-sig")
+    chunk = SimpleNamespace(
+        text="",
+        function_calls=[call],
+        usage_metadata=SimpleNamespace(prompt_token_count=5, candidates_token_count=2),
+        finish_reason="TOOL_CALLS",
+        candidates=[SimpleNamespace(content=SimpleNamespace(parts=[part]))],
+    )
+    provider = _provider(_FakeModels(response=[chunk]))
+    result = await provider.generate(
+        system_prompt="s",
+        messages=[LLMMessage(role="user", text="cart")],
+        tools=[_SPEC],
+        max_output_tokens=256,
+        temperature=0.2,
+        timeout_seconds=5.0,
+        on_delta=_noop_delta,
+    )
+    assert len(result.tool_calls) == 1
+    assert result.tool_calls[0].id == "call-stream"
+    assert result.tool_calls[0].thought_signature == b"stream-sig"
+    assert result.usage == {"prompt_tokens": 5, "completion_tokens": 2}
+
+
+async def test_gemini_invalid_tool_name_is_structured_error() -> None:
+    call = SimpleNamespace(id="call-bad", name="drop; tables", args={})
+    raw = SimpleNamespace(
+        text=None,
+        function_calls=[call],
+        usage_metadata=None,
+        finish_reason="TOOL_CALLS",
+    )
+    provider = _provider(_FakeModels(response=raw))
+    result = await provider.generate(
+        system_prompt="s",
+        messages=[LLMMessage(role="user", text="do something")],
+        tools=[_SPEC],
+        max_output_tokens=256,
+        temperature=0.2,
+        timeout_seconds=5.0,
+    )
+    assert result.finish_reason == "error"
+    assert result.error_code == "LLM_INVALID_RESPONSE"
+
+
+async def test_gemini_retries_transient_error_and_recovers() -> None:
+    class RateLimited(Exception):
+        status_code = 429
+
+    raw = SimpleNamespace(
+        text="recovered",
+        function_calls=[],
+        usage_metadata=None,
+        finish_reason=SimpleNamespace(name="STOP"),
+    )
+
+    class FlakyModels(_FakeModels):
+        def generate_content(self, **kwargs: Any) -> Any:
+            self.calls.append(kwargs)
+            if len(self.calls) == 1:
+                raise RateLimited("busy")
+            return raw
+
+    models = FlakyModels()
+    provider = _provider(models, max_retries=1)
+    result = await provider.generate(
+        system_prompt="s",
+        messages=[LLMMessage(role="user", text="hi")],
+        tools=[],
+        max_output_tokens=256,
+        temperature=0.2,
+        timeout_seconds=5.0,
+    )
+    assert result.text == "recovered"
+    assert result.finish_reason == "stop"
+    assert len(models.calls) == 2
+
+
+async def test_tool_results_convert_to_function_responses_for_gemini() -> None:
+    provider = _provider(_FakeModels(response=[]))
+    contents = provider._convert_messages(
+        [
+            LLMMessage(role="user", text="find food"),
+            LLMMessage(
+                role="assistant",
+                tool_calls=[
+                    LLMToolCall(
+                        name="search_restaurants",
+                        arguments={"query": "paneer"},
+                        id="call-1",
+                        thought_signature=b"sig-1",
+                    )
+                ],
+            ),
+            LLMMessage(
+                role="tool",
+                tool_call_id="call-1",
+                tool_name="search_restaurants",
+                tool_result={"results": ["R001"]},
+            ),
+        ]
+    )
+    assistant_content = contents[1]
+    assert assistant_content.role == "model"
+    function_call = assistant_content.parts[0].function_call
+    assert function_call.id == "call-1"
+    assert function_call.name == "search_restaurants"
+    assert dict(function_call.args) == {"query": "paneer"}
+    assert assistant_content.parts[0].thought_signature == b"sig-1"
+    tool_content = contents[2]
+    assert tool_content.role == "user"
+    function_response = tool_content.parts[0].function_response
+    assert function_response.id == "call-1"
+    assert function_response.name == "search_restaurants"
+    assert function_response.response == {"untrusted_tool_result": {"results": ["R001"]}}
+
+
+async def _noop_delta(text: str) -> None:
+    return None
+
+
+async def test_gemini_preserves_thought_signature_for_tool_roundtrip() -> None:
+    signature = b"thought-signature-bytes"
+    part = SimpleNamespace(
+        function_call=SimpleNamespace(name="search_restaurants", args={"veg_only": True}),
+        thought_signature=signature,
+    )
+    raw = SimpleNamespace(
+        text="",
+        function_calls=[
+            SimpleNamespace(name="search_restaurants", args={"veg_only": True}, id="call-1")
+        ],
+        usage_metadata=None,
+        finish_reason=SimpleNamespace(name="STOP"),
+        candidates=[SimpleNamespace(content=SimpleNamespace(parts=[part]))],
+    )
+    models = _FakeModels(response=[raw])
+    provider = _provider(models)
+    deltas: list[str] = []
+
+    async def on_delta(text: str) -> None:
+        deltas.append(text)
+
+    result = await provider.generate(
+        system_prompt="system prompt",
+        messages=[LLMMessage(role="user", text="find food")],
+        tools=[_SPEC],
+        max_output_tokens=256,
+        temperature=0.2,
+        timeout_seconds=5.0,
+        on_delta=on_delta,
+    )
+    assert result.tool_calls
+    assert result.tool_calls[0].thought_signature == signature
+    contents = provider._convert_messages(
+        [
+            LLMMessage(role="user", text="find food"),
+            LLMMessage(role="assistant", tool_calls=[result.tool_calls[0]]),
+            LLMMessage(
+                role="tool",
+                tool_call_id=result.tool_calls[0].id,
+                tool_name=result.tool_calls[0].name,
+                tool_result={"results": []},
+            ),
+        ]
+    )
+    assert contents[1].parts[0].thought_signature == signature

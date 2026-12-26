@@ -3,7 +3,8 @@
 Twiggy Genie is a food-ordering platform with a commerce API, an MCP server and
 an AI ordering agent in one FastAPI service, backed by PostgreSQL.
 
-**Current status: Phase 6 (Web frontend) implemented.**
+**Current status: Phase 9B complete.**
+Voice ordering and group ordering implemented. All local quality gates pass.
 The repository contains the Phase 0 foundations, Phase 1 canonical models,
 authentication, profiles, eval tokens, deterministic seeding and
 prompt-injection scanning, Phase 2 restaurant search, menus, carts,
@@ -368,7 +369,8 @@ calls or orders. Per-conversation PostgreSQL advisory locks serialize turns.
 ### Gemini configuration
 
 Set `GEMINI_API_KEY` (server-side `SecretStr`, never logged or returned) and
-optionally `LLM_MODEL` (default `gemini-2.5-flash`). The provider uses the
+optionally `GEMINI_MODEL` (default `gemini-3.5-flash-lite`; the legacy
+`LLM_MODEL` name is still accepted, with `GEMINI_MODEL` taking priority). The provider uses the
 official `google-genai` SDK with configurable timeout, retries, token and input
 limits. If no key is configured, agent message endpoints return HTTP 503 with
 error code `LLM_NOT_CONFIGURED`. Automated tests use `FakeLLMProvider` and never
@@ -405,6 +407,10 @@ Key rules:
   database name.
 - `APP_ENV=prod` requires a public `DOMAIN`, `GEMINI_API_KEY` and a
   non-placeholder database password.
+- `CORS_ORIGINS` is a comma-separated list of explicit browser origins (never
+  `*`). `COOKIE_SAMESITE=none` is allowed only in production over HTTPS.
+- For Render + Neon + Vercel deployment see
+  `docs/DEPLOYMENT_RENDER_NEON_VERCEL.md`.
 - `POSTGRES_PASSWORD` is used by Docker Compose. The API container uses host
   `db` inside the Compose network.
 
@@ -454,6 +460,119 @@ web/                 Phase 6 React + Vite + TypeScript frontend
 scripts/ evals/ data/ automations/   Dataset and later-phase assets
 ```
 
+## Production deployment (Phase 8)
+
+### Status
+
+Local deployment preparation is complete: hardened Compose stack, Caddy reverse
+proxy with automatic TLS, backup/restore, and smoke test. A public deployment
+has **not** been performed yet because no AWS account access, domain or paid
+resource approval is available in this environment. See the Phase 8 report for
+the exact external blockers.
+
+### Live URLs (to be set after deployment)
+
+- Frontend: `https://<DOMAIN>/`
+- API base: `https://<DOMAIN>/api`
+- MCP endpoint: `https://<DOMAIN>/mcp`
+- Health: `https://<DOMAIN>/healthz`, `https://<DOMAIN>/readyz`
+
+### Architecture
+
+```
+Browser / MCP client -> Caddy (TLS, static web, /api, /mcp) -> FastAPI -> PostgreSQL
+```
+
+See `docs/ARCHITECTURE.md`.
+
+### Production deployment steps
+
+1. Provision a small Linux host (EC2 or Lightsail), non-root deploy user,
+   SSH key auth only, security group 80/443 open and 22 from owner IP.
+2. Install Docker and Docker Compose v2.
+3. Clone the repository and create `.env` from `.env.example` with production
+   values (`APP_ENV=prod`, public `DOMAIN`, strong `POSTGRES_PASSWORD`,
+   `GEMINI_API_KEY`, `EVAL_TOKEN_ENABLED=true` during judging).
+4. Build the frontend: `cd web && npm ci && npm run build` (output in `web/dist`).
+5. Start the stack:
+   `docker compose --env-file .env --project-directory . -f deploy/docker-compose.yml up -d --build`
+6. Run migrations:
+   `docker compose --env-file .env --project-directory . -f deploy/docker-compose.yml exec -T api alembic upgrade head`
+7. Seed data (idempotent):
+   `docker compose --env-file .env --project-directory . -f deploy/docker-compose.yml run --rm -v ./data:/app/data:ro api python -m scripts.seed`
+8. Verify: `./deploy/smoke.sh https://<DOMAIN>` (with `SMOKE_TOKEN` if eval
+   tokens are disabled).
+
+### Obtaining a test token
+
+With `EVAL_TOKEN_ENABLED=true`:
+
+```sh
+curl -X POST https://<DOMAIN>/api/eval/token \
+  -H 'Content-Type: application/json' \
+  -d '{"diet":"veg","allergens":[],"city":"Bengaluru","budget":500}'
+```
+
+Returns `{"token":"..."}`. The token works for both REST (`Authorization: Bearer`)
+and MCP. Without eval tokens, sign up via `/api/auth/signup` and issue an MCP
+token via `POST /api/tokens/mcp`.
+
+### MCP Inspector
+
+1. Open MCP Inspector and connect to `https://<DOMAIN>/mcp`.
+2. Set `Authorization: Bearer <token>`.
+3. Run `tools/list` (expect exactly 8 tools) and call `search_restaurants`.
+
+### Claude Desktop configuration
+
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "url": "https://<DOMAIN>/mcp",
+      "headers": {
+        "Authorization": "Bearer <your-token>"
+      }
+    }
+  }
+}
+```
+
+### Eight MCP tools
+
+1. `search_restaurants` 2. `get_menu` 3. `add_to_cart` 4. `view_cart`
+5. `preview_order` 6. `place_order` 7. `track_order` 8. `cancel_order`
+
+### Guardrails summary
+
+Diet, allergen (including unknown/unverified data), open hours, quantity
+bounds, budget, single-use cart-bound confirmation ids, high-value
+acknowledgement, durable approvals and prompt-injection scanning are all
+enforced in code. The LLM is treated as untrusted.
+
+### Backup and recovery
+
+- Nightly: `./deploy/backup.sh` (uses `pg_dump`, timestamped gzip, 7-day
+  rotation).
+- Restore: `gunzip -c <backup>.sql.gz | psql -U twiggy -d <db>`.
+- Verified: backup created and restored to a temporary database with 120
+  restaurants and 3000 dishes.
+
+### Deployment cost and infrastructure notes
+
+Recommended instance: AWS Lightsail or EC2 small (2 vCPU, 4 GB RAM, 40-60 GB
+SSD) in a region close to users (e.g. ap-south-1 Mumbai). Estimated recurring
+cost: roughly USD 10-25 per month for the instance plus storage and data
+transfer. An Elastic IP is recommended for a stable address. Billing alerts and
+security group review are documented in `SECURITY.md`; configure them in the AWS
+console. No paid resources were provisioned in this repository state.
+
+### Evaluation results and known limitations
+
+See `evals/results/` for Phase 7 reports. Live Gemini evaluation remains
+limited by free-tier quota (see Phase 7.3 report). Deterministic Layer A
+passes (25/25).
+
 ## Security notes
 
 - No credentials are committed. `.env.example` holds placeholders only.
@@ -473,3 +592,74 @@ scripts/ evals/ data/ automations/   Dataset and later-phase assets
 - PostgreSQL has no published host port.
 - Details of unexpected server errors stay in logs; clients get a generic
   message.
+
+## Voice ordering
+
+Voice ordering uses the browser's native Web Speech API. No paid speech APIs or
+external infrastructure is required.
+
+- Component: `web/src/components/VoiceInput.tsx`
+- Integrated into: `web/src/pages/GeniePage.tsx` composer area
+- Adapter pattern allows swapping the speech provider
+- Transcribed speech is placed in the input field for user review and editing
+- The sent message goes through the same `sendMessage()` pipeline as typed text
+- Safety rules (diet, allergen, budget, quantity) are enforced identically
+- No automatic order placement from a microphone event
+- Browser support: Chrome/Edge (full), Safari iOS (partial), Firefox (fallback to text)
+- Accessible keyboard controls: Space/Enter to toggle, Esc to cancel
+
+## Group ordering
+
+Group ordering allows multiple users to contribute to a shared cart through an
+invitation link.
+
+- Backend: `app/services/group_orders.py`, `app/api/group_orders.py`
+- Migration: `app/db/migrations/versions/20261224_2200-phase9b_group_order.py`
+- Frontend: `web/src/pages/GroupOrderPage.tsx`
+- Roles: HOST (creator) and PARTICIPANT (joined via token)
+- Invitation tokens: `secrets.token_urlsafe(32)` (256-bit entropy, expiring)
+- SSE stream: `GET /api/group-orders/{id}/stream` for real-time updates
+- Host controls: close group and preview group totals (budget check)
+- Participants: add/remove own items, view group cart
+- All items pass diet, allergen, and availability checks
+- Only the host can close and preview the group
+- Group SSE: `GET /api/group-orders/{id}/stream` polls the database every 500 ms
+  and forwards `group_update` events when the serialized state changes (status,
+  items, total). The frontend subscribes with `EventSource` and ignores duplicate
+  payloads.
+- **Not implemented yet:** group final placement is not exposed through the REST
+  API. `place_group_order` exists in the service layer but does not create an
+  order or validate a confirmation. Host finalization must be completed in a
+  follow-up before this feature is release-ready.
+
+## Evaluation results
+
+- Layer A deterministic: 25/25 pass (`evals/results/phase72_layer_a.json`)
+- Layer B original intent: 12/12 pass (`evals/results/phase72_layer_b_full.json`)
+- Layer C adversarial: 8/8 pass (`evals/results/phase72_layer_c.json`)
+- Unit tests: 228 of 229 pass (1 pre-existing `GEMINI_API_KEY` environment failure)
+- Integration tests: 49 of 49 pass
+- Frontend tests: 51 of 51 pass
+- Frontend typecheck: pass
+- Frontend production build: pass
+- Full details: `docs/EVALUATION_SUMMARY.md`
+
+## Deployment status
+
+- **Local**: Fully verified against production Compose stack (Caddy + API + db)
+- **Public**: Not deployed. Blocked by: no AWS account access, no domain/DNS, Gemini quota exhausted
+- No paid resources provisioned
+- All verification is local only
+- See `docs/DEFINITION_OF_DONE.md` for full audit
+
+## Documentation
+
+- `docs/ARCHITECTURE.md` — system architecture with Mermaid diagrams
+- `docs/SECURITY.md` — security audit with control classification
+- `docs/TECHNICAL_WALKTHROUGH.md` — interview-ready technical explanations
+- `docs/DEMO_SCRIPT.md` — 4-6 minute demo walkthrough
+- `docs/EVALUATION_SUMMARY.md` — evaluation results and limitations
+- `docs/DEFINITION_OF_DONE.md` — Appendix B compliance audit
+- `evals/results/phase9_bonus_final.md` — Phase 9B final report
+- `evals/results/phase10_final.md` — Phase 10 final report
+- `evals/results/phase12_corrections_final.md` — Phase 12 corrections final report

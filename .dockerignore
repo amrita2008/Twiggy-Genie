@@ -5,8 +5,11 @@
 .freebuff
 .env
 .env.*
+!.env.example
 .venv
 venv
+node_modules
+**/node_modules
 **/__pycache__
 **/*.py[cod]
 .pytest_cache
@@ -15,19 +18,31 @@ venv
 .coverage
 .coverage.*
 htmlcov
+*.log
+*.db
+*.sqlite
+*.sqlite3
+*.pem
+*.key
+secrets*
+.env.local
 
 # Not needed in the runtime image
 tests
 docs
 evals
+evals/results
 web
-data
 automations
 deploy
 Makefile
 *.md
 *.pdf
-*.log
+
+# Only the seed dataset is needed in the image
+data/*
+!data/restaurants.json
+!data/dishes.json
 
 # Never copy specifications, archives or generated reports into an image
 *Specification*

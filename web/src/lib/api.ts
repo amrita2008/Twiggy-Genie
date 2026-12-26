@@ -3,6 +3,8 @@ import type {
   Cart,
   ConversationHistoryResponse,
   ConversationSummary,
+  GroupOrderPreviewResponse,
+  GroupOrderResponse,
   MenuResponse,
   Order,
   PendingApprovalResponse,
@@ -27,6 +29,18 @@ export class ApiError extends Error {
     this.status = status
     this.details = details
   }
+}
+
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '')
+
+export function resolveApiUrl(path: string, base: string = API_BASE_URL): string {
+  const normalizedBase = base.trim().replace(/\/+$/, '')
+  if (!normalizedBase) return path
+  return `${normalizedBase}${path.startsWith('/') ? path : `/${path}`}`
+}
+
+export function apiUrl(path: string): string {
+  return resolveApiUrl(path)
 }
 
 type UnauthorizedHandler = () => void
@@ -59,7 +73,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   const headers: Record<string, string> = { Accept: 'application/json' }
   const init: RequestInit = {
     method: options.method ?? 'GET',
-    credentials: 'same-origin',
+    credentials: 'include',
     headers,
     signal: options.signal,
   }
@@ -70,7 +84,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   let response: Response
   try {
-    response = await fetch(path, init)
+    response = await fetch(apiUrl(path), init)
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw error
@@ -196,6 +210,58 @@ export const ordersApi = {
     apiRequest<Order>(`/api/orders/${encodeURIComponent(orderId)}`, { signal }),
   cancel: (orderId: string) =>
     apiRequest<Order>(`/api/orders/${encodeURIComponent(orderId)}/cancel`, { method: 'POST' }),
+}
+
+export const groupOrderApi = {
+  create: () => apiRequest<GroupOrderResponse>('/api/group-orders', { method: 'POST' }),
+  join: (token: string) =>
+    apiRequest<{ group_order_id: string; joined?: boolean; rejoined?: boolean; already_joined?: boolean }>(
+      '/api/group-orders/join',
+      { method: 'POST', body: { token } },
+    ),
+  get: (groupId: string, signal?: AbortSignal) =>
+    apiRequest<GroupOrderResponse>(`/api/group-orders/${encodeURIComponent(groupId)}`, { signal }),
+  addItem: (groupId: string, dishId: string, qty = 1) =>
+    apiRequest<{ item_id: string; added: boolean }>(`/api/group-orders/${encodeURIComponent(groupId)}/items`, {
+      method: 'POST',
+      body: { dish_id: dishId, qty },
+    }),
+  updateItem: (groupId: string, itemId: string, qty: number) =>
+    apiRequest<{ item_id: string; updated: boolean }>(
+      `/api/group-orders/${encodeURIComponent(groupId)}/items/${encodeURIComponent(itemId)}`,
+      { method: 'PATCH', body: { qty } },
+    ),
+  removeItem: (groupId: string, itemId: string) =>
+    apiRequest<{ removed: boolean }>(
+      `/api/group-orders/${encodeURIComponent(groupId)}/items/${encodeURIComponent(itemId)}`,
+      { method: 'DELETE' },
+    ),
+  close: (groupId: string) =>
+    apiRequest<{ group_order_id: string; status: string }>(
+      `/api/group-orders/${encodeURIComponent(groupId)}/close`,
+      { method: 'POST' },
+    ),
+  preview: (groupId: string, budgetInr?: number) =>
+    apiRequest<GroupOrderPreviewResponse>(
+      `/api/group-orders/${encodeURIComponent(groupId)}/preview`,
+      { method: 'POST', body: budgetInr === undefined ? {} : { budget_inr: budgetInr } },
+    ),
+  place: (
+    groupId: string,
+    confirmationId: string,
+    approve: boolean,
+    acknowledgeHighValueTotalInr?: number,
+  ) =>
+    apiRequest<Order>(`/api/group-orders/${encodeURIComponent(groupId)}/place`, {
+      method: 'POST',
+      body: {
+        confirmation_id: confirmationId,
+        approve,
+        ...(acknowledgeHighValueTotalInr === undefined
+          ? {}
+          : { acknowledge_high_value_total_inr: acknowledgeHighValueTotalInr }),
+      },
+    }),
 }
 
 export const agentApi = {

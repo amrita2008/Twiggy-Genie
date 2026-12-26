@@ -7,7 +7,8 @@ from typing import cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.db.session import Database
+from app.db.session import MAX_OVERFLOW, POOL_SIZE, Database
+from app.db.url import normalize_asyncpg_url
 
 TEST_URL = "postgresql+asyncpg://twiggy:test-password@127.0.0.1:5432/twiggy_test"
 
@@ -55,6 +56,25 @@ def test_engine_uses_asyncpg_dialect() -> None:
     assert database.engine.dialect.driver == "asyncpg"
     assert database.engine.url.host == "127.0.0.1"
     assert database.engine.url.port == 5432
+    assert database.engine.pool.size() == POOL_SIZE  # type: ignore[attr-defined]
+    assert database.engine.pool._max_overflow == MAX_OVERFLOW  # type: ignore[attr-defined]
+
+
+def test_neon_url_is_normalized_and_preserves_tls() -> None:
+    raw = (
+        "postgresql+asyncpg://twiggy:pw@ep-demo.neon.tech/neondb"
+        "?sslmode=require&channel_binding=require&application_name=twiggy"
+    )
+    normalized = normalize_asyncpg_url(raw)
+    assert "ssl=require" in normalized
+    assert "sslmode" not in normalized
+    assert "channel_binding" not in normalized
+    assert "application_name=twiggy" in normalized
+    assert normalize_asyncpg_url(TEST_URL) == TEST_URL
+    with pytest.raises(ValueError, match="sslmode"):
+        normalize_asyncpg_url(
+            "postgresql+asyncpg://twiggy:pw@ep-demo.neon.tech/neondb?sslmode=sideways"
+        )
 
 
 async def test_session_factory_creates_async_sessions() -> None:

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, ReceiptText } from 'lucide-react'
-import { ordersApi, userFacingError } from '../lib/api'
+import { apiUrl, ordersApi, userFacingError } from '../lib/api'
 import { ORDER_STATUS_LABEL, ORDER_STATUS_STEPS } from '../lib/format'
 import type { Order, OrderStatus, OrderUpdateEvent } from '../types/api'
 import { OrderStatusBadge } from './OrderStatusBadge'
@@ -47,7 +47,9 @@ export function ActiveOrderTracker({ refreshKey }: { refreshKey: number }) {
   useEffect(() => {
     if (!liveOrder || liveTerminal) return
     const orderId = liveOrder.id
-    const source = new EventSource(`/api/orders/${encodeURIComponent(orderId)}/stream`)
+    const source = new EventSource(apiUrl(`/api/orders/${encodeURIComponent(orderId)}/stream`), {
+      withCredentials: true,
+    })
     const onUpdate = (event: MessageEvent<string>) => {
       try {
         const update = JSON.parse(event.data) as OrderUpdateEvent

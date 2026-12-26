@@ -24,7 +24,8 @@ def register_cart_tools(server: MCPServer, runtime: McpRuntime) -> None:
             "that violate the user's diet or allergens or belong to a closed restaurant. "
             "Vegan users only accept dishes explicitly verified as vegan compatible. Client "
             "prices are ignored; database prices are used. Cart changes invalidate "
-            "outstanding order confirmations."
+            "outstanding order confirmations. When a server-enforced budget limit applies, "
+            "the projected cart total must stay within it."
         ),
         annotations=ToolAnnotations(
             read_only_hint=False,
@@ -93,7 +94,11 @@ def register_cart_tools(server: MCPServer, runtime: McpRuntime) -> None:
     )
     async def view_cart() -> CartOutput:
         async def _operation(session: AsyncSession, identity: McpIdentity) -> CartOutput:
-            payload = await cart_service.view_cart(session, runtime.settings, identity.user_id)
+            payload = await cart_service.view_cart(
+                session,
+                runtime.settings,
+                identity.user_id,
+            )
             return CartOutput.model_validate(payload)
 
         result = await runtime.execute("view_cart", _operation, audit_errors=True)

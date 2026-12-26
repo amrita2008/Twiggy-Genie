@@ -10,7 +10,7 @@ import {
   TriangleAlert,
   XCircle,
 } from 'lucide-react'
-import { ApiError, ordersApi, userFacingError } from '../lib/api'
+import { ApiError, apiUrl, ordersApi, userFacingError } from '../lib/api'
 import {
   ORDER_STATUS_LABEL,
   ORDER_STATUS_STEPS,
@@ -71,7 +71,9 @@ export function OrderDetailPage() {
 
   useEffect(() => {
     if (!hasOrder || terminal) return
-    const source = new EventSource(`/api/orders/${encodeURIComponent(orderId)}/stream`)
+    const source = new EventSource(apiUrl(`/api/orders/${encodeURIComponent(orderId)}/stream`), {
+      withCredentials: true,
+    })
     source.onopen = () => {
       setLivePaused(false)
       setLiveError(null)

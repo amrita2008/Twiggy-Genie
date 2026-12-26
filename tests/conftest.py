@@ -11,10 +11,11 @@ from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from testcontainers.postgres import PostgresContainer
 
-from app.config import Settings, get_settings
+from app.config import AppEnv, Settings, get_settings
 from app.main import create_app
 
 VALID_URL = "postgresql+asyncpg://twiggy:test-password@127.0.0.1:5432/twiggy_test"
@@ -79,7 +80,7 @@ async def app_client(postgres_url: str) -> AsyncIterator[AsyncClient]:
     os.environ["DATABASE_URL"] = postgres_url
     get_settings.cache_clear()
     application = create_app()
-    transport = ASGITransport(app=application)
+    transport = ASGITransport(app=application, raise_app_exceptions=False)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         yield client
     get_settings.cache_clear()
@@ -107,8 +108,15 @@ def app(monkeypatch: pytest.MonkeyPatch) -> Iterator[FastAPI]:
 def settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[Settings]:
     monkeypatch.setenv("APP_ENV", "dev")
     monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     get_settings.cache_clear()
-    yield get_settings()
+    # Use _env_file=None to avoid loading .env (environment isolation)
+    isolated = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        app_env=AppEnv.dev,
+        database_url=SecretStr(VALID_URL),
+    )
+    yield isolated
     get_settings.cache_clear()
 
 

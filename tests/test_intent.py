@@ -114,3 +114,19 @@ def test_cancel_intent_with_order_id() -> None:
     # A bare id without explicit cancel wording must not match.
     assert detect_cancel_intent(order_id, order_id) is False
     assert detect_cancel_intent("cancel my order", "not-a-uuid") is False
+
+
+def test_empty_and_none_messages_are_never_approval() -> None:
+    assert detect_order_approval("") is False
+    assert detect_order_approval(None) is False  # type: ignore[arg-type]
+    assert detect_order_approval("   ") is False
+    assert detect_high_value_ack("") is False
+    assert detect_high_value_ack(None) is False  # type: ignore[arg-type]
+    assert detect_high_value_ack("   ") is False
+
+
+def test_uncertain_approval_is_not_approval() -> None:
+    # Uncertainty guard must block these even if wording otherwise matches.
+    assert detect_order_approval("maybe") is False
+    assert detect_order_approval("yes maybe") is False
+    assert detect_order_approval("probably") is False

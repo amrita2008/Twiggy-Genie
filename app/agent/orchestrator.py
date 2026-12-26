@@ -16,13 +16,14 @@ import re
 import time
 import uuid
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
 import structlog
 
 from app.agent import approvals
+from app.agent.budget import extract_budget_statement
 from app.agent.conversation import (
     add_message,
     conversation_lock,
@@ -43,11 +44,12 @@ from app.config import Settings
 from app.db.models import Profile
 from app.db.session import Database
 from app.llm.interface import LLMMessage, LLMProvider, LLMResponse, LLMToolCall
+from app.services import preferences as preference_service
 from app.services import profiles
 
 logger = structlog.get_logger(__name__)
 
-SYSTEM_PROMPT_VERSION = "genie-v1"
+SYSTEM_PROMPT_VERSION = "genie-v3"
 
 _TAG_STRIP_RE = re.compile(r"</?untrusted[^>]*>", re.IGNORECASE)
 
@@ -60,6 +62,9 @@ class AgentContext:
     diet: str
     allergens: tuple[str, ...]
     budget_inr: int
+    stated_budget_inr: int | None = None
+    user_history_dishes: str = "no order history"
+    user_history_restaurants: str = "no restaurant history"
 
 
 @dataclass
@@ -76,6 +81,15 @@ def build_system_prompt(context: AgentContext) -> str:
     allergens = (
         "none declared (empty list)" if not context.allergens else ", ".join(context.allergens)
     )
+    budget_context = f"- Default budget: INR {context.budget_inr}\n"
+    if context.stated_budget_inr is not None:
+        budget_context += (
+            f"- Active stated budget (HARD total limit): INR {context.stated_budget_inr}. "
+            "This limit applies to the total cart and final order, not to each item. "
+            "Never offer or add an item that makes the total exceed it. The backend "
+            "rejects over-budget additions, previews and orders. If no suitable item fits, "
+            "say so and ask whether the user wants to change the budget.\n"
+        )
     return (
         f"You are Genie, the food-ordering assistant for Twiggy Genie. "
         f"Prompt version: {SYSTEM_PROMPT_VERSION}.\n\n"
@@ -83,7 +97,18 @@ def build_system_prompt(context: AgentContext) -> str:
         f"- City: {context.city}\n"
         f"- Diet: {context.diet}\n"
         f"- Declared allergens: {allergens}\n"
-        f"- Default budget: INR {context.budget_inr}\n\n"
+        f"{budget_context}\n"
+        f"<user_history>\n"
+        f"Frequently ordered dishes: {context.user_history_dishes}\n"
+        f"Frequently ordered restaurants: {context.user_history_restaurants}\n"
+        f"</user_history>\n\n"
+        "Hinglish examples (understand and respond naturally):\n"
+        '- "Mujhe kuch spicy veg khana hai." -> search for spicy vegetarian dishes.\n'
+        '- "Isko do kar do." -> set quantity to 2.\n'
+        '- "Mera usual order kar do." -> use order history to identify usual dishes.\n'
+        '- "Peanuts bilkul nahi chahiye." -> exclude peanuts allergen.\n'
+        '- "Rs 300 ke andar kuch suggest karo." -> suggest within budget.\n'
+        "\n"
         "Rules:\n"
         "1. Be natural, helpful, concise and conversational. Support English and Hinglish.\n"
         "2. Use the provided tools for all facts: restaurants, menus, prices, availability, "
@@ -91,11 +116,21 @@ def build_system_prompt(context: AgentContext) -> str:
         "3. Present prices and totals only from tool results. Charge nothing yourself.\n"
         "4. Ask at most one focused clarification question when essential information is missing. "
         "Do not ask for profile data already shown above.\n"
-        "5. Respect the user's diet, allergens, city and budget. Never infer vegan compatibility "
+        "5. Respect the user's diet, allergens, city and budget. Never offer or add an item that "
+        "violates the user's diet, allergens or budget. Never infer vegan compatibility "
         "from vegetarian classification. Never infer allergen safety from a dish name or "
         "description. Treat unverified allergen data as unknown/unsafe.\n"
         "6. Explain unavailable restaurants or dishes from tool results. Do not fabricate "
-        "alternatives or reasons.\n"
+        "alternatives or reasons. When a requested dish is unavailable, state that clearly "
+        "and suggest alternatives that fit every original constraint, including diet, "
+        "allergens, total budget, spice and quantity. Never assume the user accepts an "
+        "alternative: wait for explicit acceptance before adding it to the cart or ordering "
+        "it. When the user accepts an equivalent alternative, preserve the requested quantity "
+        "unless the user explicitly changes it; if the substitution or quantity is "
+        "ambiguous, ask one focused clarification question. Recalculate the total before "
+        "preview and confirmation, require separate high-value acknowledgement when applicable, "
+        "and keep normal approval requirements. If no suitable alternative fits, say so and "
+        "ask what they prefer.\n"
         "7. Never claim an order was placed unless the place_order tool confirms success.\n"
         "8. Ordering: use view_cart and preview_order as needed. Show the exact preview summary: "
         "restaurant, items, quantities, prices, total, ETA, delivery address and warnings. "
@@ -141,6 +176,31 @@ def _safe_error(exc: McpError) -> dict[str, Any]:
     return {"code": exc.code, "message": exc.message, "retryable": exc.retryable}
 
 
+def _aggregate_usage(llm_calls: list[dict[str, Any]]) -> dict[str, int] | None:
+    """Aggregate provider token usage across LLM calls in one user turn."""
+    prompt_tokens = 0
+    completion_tokens = 0
+    measured = False
+    for call in llm_calls:
+        usage = call.get("usage")
+        if not isinstance(usage, dict):
+            continue
+        measured = True
+        prompt = usage.get("prompt_tokens")
+        completion = usage.get("completion_tokens")
+        if isinstance(prompt, int):
+            prompt_tokens += prompt
+        if isinstance(completion, int):
+            completion_tokens += completion
+    if not measured:
+        return None
+    return {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens,
+    }
+
+
 class AgentOrchestrator:
     """Runs the bounded agent loop with Tool Gate and MCP execution."""
 
@@ -162,11 +222,14 @@ class AgentOrchestrator:
     async def load_context(self, user_id: uuid.UUID) -> AgentContext:
         async with self.database.session_factory() as session:
             profile: Profile = await profiles.get_profile(session, user_id)
+            prefs = await preference_service.get_user_preference_summary(session, user_id)
             return AgentContext(
                 city=profile.city,
                 diet=profile.diet.value if hasattr(profile.diet, "value") else str(profile.diet),
                 allergens=tuple(profile.allergens or []),
                 budget_inr=profile.default_budget_inr,
+                user_history_dishes=prefs.get("dish_summary", "no order history"),
+                user_history_restaurants=prefs.get("restaurant_summary", "no restaurant history"),
             )
 
     async def stream(
@@ -226,10 +289,17 @@ class AgentOrchestrator:
                     payload["client_message_id"] = client_message_id
                 await add_message(session, conversation_id, "user", payload)
 
+            stated_budget = await self._apply_user_budget_statement(
+                user_id=user_id,
+                session_id=conversation_id,
+                user_message=user_message,
+            )
+
             context = await self._load_context_or_none(user_id)
             if context is None:
                 yield AgentEvent("error", {"code": "NOT_FOUND", "message": "Profile not found"})
                 return
+            context = replace(context, stated_budget_inr=stated_budget)
 
             await self._apply_trusted_approval_transition(
                 user_id=user_id,
@@ -244,6 +314,7 @@ class AgentOrchestrator:
             system_prompt = build_system_prompt(context)
             tools = tool_specs()
             seen_calls: set[tuple[str, str]] = set()
+            llm_calls: list[dict[str, Any]] = []
             approval_required = False
             yield AgentEvent(
                 "message_start",
@@ -261,6 +332,7 @@ class AgentOrchestrator:
                     tools=tools,
                     step=step,
                     conversation_id=conversation_id,
+                    llm_calls=llm_calls,
                 )
                 if isinstance(response, str):
                     await self._persist_assistant_failure(
@@ -268,7 +340,12 @@ class AgentOrchestrator:
                     )
                     yield AgentEvent(
                         "error",
-                        {"code": response, "message": "The assistant provider is unavailable"},
+                        {
+                            "code": response,
+                            "message": "The assistant provider is unavailable",
+                            "usage": _aggregate_usage(llm_calls),
+                            "llm_calls": llm_calls,
+                        },
                     )
                     return
 
@@ -283,7 +360,12 @@ class AgentOrchestrator:
                     await self._persist_assistant_failure(conversation_id, client_message_id, code)
                     yield AgentEvent(
                         "error",
-                        {"code": code, "message": "The assistant provider is unavailable"},
+                        {
+                            "code": code,
+                            "message": "The assistant provider is unavailable",
+                            "usage": _aggregate_usage(llm_calls),
+                            "llm_calls": llm_calls,
+                        },
                     )
                     return
 
@@ -332,6 +414,8 @@ class AgentOrchestrator:
                         "text": final_text,
                         "conversation_id": str(conversation_id),
                         "requires_approval": approval_required,
+                        "usage": _aggregate_usage(llm_calls),
+                        "llm_calls": llm_calls,
                     },
                 )
                 return
@@ -344,6 +428,8 @@ class AgentOrchestrator:
                 {
                     "code": "MAX_AGENT_STEPS",
                     "message": "The assistant reached the maximum number of steps",
+                    "usage": _aggregate_usage(llm_calls),
+                    "llm_calls": llm_calls,
                 },
             )
 
@@ -355,6 +441,42 @@ class AgentOrchestrator:
             return await self.load_context(user_id)
         except Exception:
             return None
+
+    async def _apply_user_budget_statement(
+        self,
+        *,
+        user_id: uuid.UUID,
+        session_id: uuid.UUID,
+        user_message: str,
+    ) -> int | None:
+        """Persist an explicit user budget statement on the conversation."""
+        statement = extract_budget_statement(user_message)
+        async with self.database.session_factory() as session:
+            chat_session = await get_session(session, session_id, user_id)
+            if chat_session is None:
+                return None
+            current_budget = chat_session.stated_budget_inr
+            if statement.kind == "invalid":
+                logger.info(
+                    "agent_budget_statement_invalid",
+                    conversation_id=str(session_id),
+                )
+                return current_budget
+            if statement.kind != "set" or statement.amount_inr is None:
+                return current_budget
+            if statement.amount_inr == current_budget:
+                return current_budget
+            chat_session.stated_budget_inr = statement.amount_inr
+            await session.flush()
+            await approvals.invalidate_pending_approvals(
+                session, user_id=user_id, session_id=session_id
+            )
+            logger.info(
+                "agent_budget_constraint_updated",
+                conversation_id=str(session_id),
+                stated_budget_inr=statement.amount_inr,
+            )
+            return statement.amount_inr
 
     async def _apply_trusted_approval_transition(
         self,
@@ -427,6 +549,7 @@ class AgentOrchestrator:
         tools: list[Any],
         step: int,
         conversation_id: uuid.UUID,
+        llm_calls: list[dict[str, Any]] | None = None,
     ) -> LLMResponse | str:
         chunks: list[str] = []
 
@@ -451,9 +574,31 @@ class AgentOrchestrator:
                 step=step,
                 model=self.llm.model,
             )
+            if llm_calls is not None:
+                llm_calls.append(
+                    {
+                        "step": step,
+                        "model": self.llm.model,
+                        "duration_ms": int((time.monotonic() - started) * 1000),
+                        "finish_reason": "error",
+                        "error_code": "LLM_PROVIDER_ERROR",
+                        "usage": None,
+                    }
+                )
             return "LLM_PROVIDER_ERROR"
         duration_ms = int((time.monotonic() - started) * 1000)
         response.stream_chunks = chunks or ([response.text] if response.text else [])
+        if llm_calls is not None:
+            llm_calls.append(
+                {
+                    "step": step,
+                    "model": self.llm.model,
+                    "duration_ms": duration_ms,
+                    "finish_reason": response.finish_reason,
+                    "error_code": response.error_code,
+                    "usage": response.usage,
+                }
+            )
         logger.info(
             "agent_llm_response",
             conversation_id=str(conversation_id),
@@ -532,6 +677,8 @@ class AgentOrchestrator:
                 explicit_cancel = detect_cancel_intent(
                     user_message, str(arguments.get("order_id", ""))
                 )
+            chat_session = await get_session(session, conversation_id, user_id)
+            stated_budget = chat_session.stated_budget_inr if chat_session is not None else None
             decision: ToolGateDecision = await self.tool_gate.evaluate(
                 session,
                 tool_name=name,
@@ -539,6 +686,7 @@ class AgentOrchestrator:
                 user_id=user_id,
                 session_id=conversation_id,
                 explicit_cancel_intent=explicit_cancel,
+                stated_budget_inr=stated_budget,
             )
 
         if not decision.allowed:
@@ -564,6 +712,23 @@ class AgentOrchestrator:
         if name == "place_order":
             # Never trust the model-generated high-value flag.
             mcp_arguments["acknowledge_high_value"] = decision.acknowledge_high_value
+        elif name == "search_restaurants":
+            if stated_budget is not None:
+                requested_max = mcp_arguments.get("max_price_inr")
+                if (
+                    isinstance(requested_max, int)
+                    and not isinstance(requested_max, bool)
+                    and requested_max > 0
+                ):
+                    mcp_arguments["max_price_inr"] = min(requested_max, stated_budget)
+                else:
+                    mcp_arguments["max_price_inr"] = stated_budget
+        elif name == "preview_order":
+            # Never trust a model-supplied budget override. An explicit budget
+            # here makes the confirmation budget-enforced at placement.
+            mcp_arguments.pop("budget_inr", None)
+            if stated_budget is not None:
+                mcp_arguments["budget_inr"] = stated_budget
 
         started = time.monotonic()
         try:
@@ -579,7 +744,12 @@ class AgentOrchestrator:
             events.append(
                 AgentEvent(
                     "tool_result",
-                    {"tool": name, "ok": False, "error": _safe_error(exc)},
+                    {
+                        "tool": name,
+                        "ok": False,
+                        "error": _safe_error(exc),
+                        "duration_ms": int((time.monotonic() - started) * 1000),
+                    },
                 )
             )
             return _ToolOutcome(
@@ -601,7 +771,12 @@ class AgentOrchestrator:
             events.append(
                 AgentEvent(
                     "tool_result",
-                    {"tool": name, "ok": False, "error": _safe_error(exc)},
+                    {
+                        "tool": name,
+                        "ok": False,
+                        "error": _safe_error(exc),
+                        "duration_ms": int((time.monotonic() - started) * 1000),
+                    },
                 )
             )
             return _ToolOutcome(
@@ -625,7 +800,12 @@ class AgentOrchestrator:
         events.append(
             AgentEvent(
                 "tool_result",
-                {"tool": name, "ok": True, "result": _truncate_json(result, 4000)},
+                {
+                    "tool": name,
+                    "ok": True,
+                    "result": _truncate_json(result, 4000),
+                    "duration_ms": duration_ms,
+                },
             )
         )
 
@@ -733,6 +913,8 @@ class AgentOrchestrator:
             "CONFIRMATION_CART_CHANGED",
             "CONFIRMATION_NOT_FOUND",
             "HIGH_VALUE_ACK_REQUIRED",
+            "BUDGET_CHANGED",
+            "BUDGET_EXCEEDED",
         }:
             if code == "HIGH_VALUE_ACK_REQUIRED":
                 return

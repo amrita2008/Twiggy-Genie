@@ -12,6 +12,7 @@ class Verdict(StrEnum):
     PASS = "PASS"
     FAIL = "FAIL"
     BLOCKED = "BLOCKED"
+    ERROR = "ERROR"
     NOT_MEASURED = "NOT_MEASURED"
 
 

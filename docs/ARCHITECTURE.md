@@ -21,6 +21,36 @@ The target deployment is one FastAPI process that hosts REST, MCP and Genie,
 backed by PostgreSQL 16. A Caddy reverse proxy serves the static web build and
 forwards `/api/*` and `/mcp*` to the API.
 
+```mermaid
+graph TB
+    subgraph Client
+        Browser[Browser / Web App]
+        MCPClient[External MCP Client]
+    end
+    subgraph Proxy
+        Caddy[Caddy Reverse Proxy]
+    end
+    subgraph API[FastAPI Service]
+        REST[REST Routers /api/*]
+        MCP[MCP Server /mcp 8 tools]
+        Agent[Genie Agent]
+        Services[Service Layer]
+        DB[SQLAlchemy / PostgreSQL]
+    end
+    subgraph Storage
+        PG[(PostgreSQL 16)]
+    end
+    Browser --> Caddy
+    MCPClient --> Caddy
+    Caddy --> REST
+    Caddy --> MCP
+    REST --> Services
+    MCP --> Services
+    Agent --> MCP
+    Services --> DB
+    DB --> PG
+```
+
 ```
 Browser / external MCP clients
         |
@@ -265,6 +295,132 @@ confirmation state and explicit user intent. Model text cannot grant approval.
 - Money is integer rupees (`_inr`); timestamps are `timestamptz`.
 - Optional PostgreSQL Row-Level Security remains planned defence in depth.
 
+## 6b. Sequence diagrams
+
+### Normal order flow
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant G as Genie (Frontend)
+    participant A as FastAPI Agent
+    participant L as Gemini LLM
+    participant TG as Tool Gate
+    participant M as MCP Server
+    participant S as Commerce Service
+    participant D as PostgreSQL
+
+    U->>G: "Order 2 butter chicken"
+    G->>A: POST /api/agent/conversations/{id}/messages
+    A->>L: Send message + tool declarations
+    L-->>A: function_call: search_restaurants
+    A->>TG: Validate tool call
+    TG-->>A: Allowed
+    A->>M: POST /mcp (bearer token)
+    M->>S: search_restaurants()
+    S->>D: SELECT restaurants WHERE city = ...
+    D-->>S: Results
+    S-->>M: Restaurant list
+    M-->>A: MCP result
+    A->>L: Tool result
+    L-->>A: function_call: add_to_cart
+    A->>TG: Validate tool call
+    TG-->>A: Allowed
+    A->>M: POST /mcp (bearer token)
+    M->>S: add_to_cart(dish_id, qty)
+    S->>D: INSERT cart_item
+    D-->>S: OK
+    S-->>M: Cart updated
+    M-->>A: MCP result
+    A->>L: Tool result
+    L-->>A: function_call: preview_order
+    A->>TG: Validate tool call
+    TG-->>A: Allowed
+    A->>M: POST /mcp (bearer token)
+    M->>S: preview_order()
+    S->>D: INSERT confirmation (cart hash)
+    D-->>S: Confirmation ID
+    S-->>M: Confirmation + summary
+    M-->>A: MCP result
+    A->>L: Tool result
+    L-->>A: Text: "Here is your order preview..."
+    A-->>G: SSE: approval_required
+    G-->>U: Show approval card
+    U->>G: Click "Approve"
+    G->>A: POST /api/agent/conversations/{id}/messages ("Yes, place order")
+    A->>TG: Detect approval intent
+    TG-->>A: Approved, set high_value_acked_at
+    A->>L: Send message + approval context
+    L-->>A: function_call: place_order(confirmation_id)
+    A->>TG: Validate: approval exists, unexpired, unconsumed
+    TG-->>A: Allowed
+    A->>M: POST /mcp (bearer token)
+    M->>S: place_order(confirmation_id)
+    S->>D: Lock cart, lock confirmation, validate hash, insert order, mark used
+    D-->>S: Order placed
+    S-->>M: Order details
+    M-->>A: MCP result
+    A->>L: Tool result
+    L-->>A: Text: "Order placed!"
+    A-->>G: SSE: message_complete
+    G-->>U: Show order confirmation
+```
+
+### Group ordering flow
+
+```mermaid
+sequenceDiagram
+    participant H as Host
+    participant P as Participant
+    participant API as FastAPI
+    participant S as Group Service
+    participant D as PostgreSQL
+
+    H->>API: POST /api/group-orders
+    API->>S: create_group_order(host_user_id)
+    S->>D: INSERT group_order + participant (host)
+    D-->>S: Group ID + token
+    S-->>API: {group_order_id, token}
+    API-->>H: 200 {group_order_id, token}
+
+    H->>P: Share invite link/token
+
+    P->>API: POST /api/group-orders/join {token}
+    API->>S: join_group_order(token, user_id)
+    S->>D: Validate token, INSERT participant
+    D-->>S: Joined
+    S-->>API: {joined: true}
+    API-->>P: 200 {joined: true}
+
+    P->>API: POST /api/group-orders/{id}/items {dish_id, qty}
+    API->>S: add_group_item(group_id, user_id, dish_id, qty)
+    S->>D: Validate membership, diet, allergen, availability
+    S->>D: INSERT group_order_item (user_id = participant)
+    D-->>S: Item added
+    S-->>API: {added: true}
+    API-->>P: 200 {added: true}
+
+    H->>API: GET /api/group-orders/{id}
+    API->>S: get_group_order(group_id, host_user_id)
+    S->>D: SELECT group + participants + items
+    D-->>S: Group state
+    S-->>API: {items, total, participants}
+    API-->>H: 200 {group details}
+
+    H->>API: POST /api/group-orders/{id}/close
+    API->>S: close_group_order(group_id, host_user_id)
+    S->>D: UPDATE status = 'closed'
+    D-->>S: Closed
+    S-->>API: {status: 'closed'}
+    API-->>H: 200 {status: 'closed'}
+
+    H->>API: POST /api/group-orders/{id}/preview
+    API->>S: preview_group_order(group_id, host_user_id)
+    S->>D: Validate all items, budget check
+    S-->>API: {subtotal, budget, over_budget}
+    API-->>H: 200 {preview}
+```
+
 ## 7. Security boundaries
 
 ### Trust boundaries
@@ -379,7 +535,9 @@ reference; `.env` is ignored and never enters the image.
 | `DATABASE_URL` | Yes | — | Must be `postgresql+asyncpg://`, with host and database name |
 | `DOMAIN` | In prod | none | Bare hostname; loopback rejected in prod |
 | `GEMINI_API_KEY` | In prod | none | Secret value; hidden from logs |
-| `LLM_MODEL` | No | `gemini-2.5-flash` | Non-empty |
+| `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Non-empty; `LLM_MODEL` accepted as legacy fallback |
+| `CORS_ORIGINS` | No | empty | Comma-separated explicit http(s) origins; no `*`; public https in prod |
+| `COOKIE_SAMESITE` | No | `lax` | `lax` or `none`; `none` only in prod with HTTPS |
 | `SESSION_TTL_HOURS` | No | `168` | 1 to 8760 |
 | `EVAL_TOKEN_TTL_HOURS` | No | `24` | 1 to 8760 |
 | `EVAL_TOKEN_ENABLED` | No | `false` | Boolean |
@@ -423,7 +581,7 @@ host-run tool can use `localhost` from `.env`.
 
 - One always-on host, Caddy for TLS and static files, PostgreSQL on the private
   network, non-root read-only containers with dropped capabilities.
-- Compose shape adds Caddy and mounts `web/build`; Phase 0 intentionally leaves
+- Compose shape adds Caddy and mounts `web/dist`; Phase 0 intentionally leaves
   these out because no web build exists yet.
 - The production `DATABASE_URL` password must not be a placeholder.
 
@@ -553,7 +711,7 @@ host-run tool can use `localhost` from `.env`.
 ## 10. Frontend architecture (Phase 6)
 
 The frontend lives in `web/` and is built with React 18, Vite 6, TypeScript,
-Tailwind CSS and React Router. The production build is static in `web/build/`.
+Tailwind CSS and React Router. The production build is static in `web/dist/`.
 The dev server proxies `/api`, `/healthz` and `/readyz` to the API target
 (`VITE_API_PROXY_TARGET`, default `http://127.0.0.1:8080`).
 
@@ -630,3 +788,17 @@ The dev server proxies `/api`, `/healthz` and `/readyz` to the API target
   changes.
 - **`EVAL_TOKEN_ENABLED`.** It defaults to `false`. The judging window must set
   it to `true` explicitly.
+
+## Phase 12 additions
+
+- **Group placement endpoint**: `POST /api/group-orders/{group_id}/place` with
+  `confirmation_id`, `approve`, and optional `acknowledge_high_value_total_inr`.
+- **Confirmation kind**: `Confirmation.kind` (`order`/`group`) and
+  `Confirmation.group_order_id` added. Ordinary and group confirmations reject
+  cross-use.
+- **Order attribution**: `Order.group_order_id` (nullable unique FK) and
+  `OrderItem.user_id` (nullable FK) added for participant attribution.
+- **Group hash**: `app/rules/group_hash.py` computes a canonical hash over
+  group, host, restaurant, and sorted item lines.
+- **REST rate limiter**: `SlidingWindowLimiter` in `app/auth/dependencies.py`,
+  keyed by authenticated user ID, enforced once per request.
