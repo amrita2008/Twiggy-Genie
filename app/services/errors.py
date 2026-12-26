@@ -103,6 +103,18 @@ def approval_required() -> AppError:
     )
 
 
+def invitation_invalid() -> AppError:
+    return AppError("INVITATION_INVALID", "Invalid or expired invitation", status_code=404)
+
+
+def invitation_expired() -> AppError:
+    return AppError("INVITATION_EXPIRED", "Invitation link has expired", status_code=410)
+
+
+def invitation_revoked() -> AppError:
+    return AppError("INVITATION_REVOKED", "Invitation link was revoked", status_code=410)
+
+
 def group_already_placed(existing_order_id: str) -> AppError:
     return AppError(
         "GROUP_ORDER_ALREADY_PLACED",

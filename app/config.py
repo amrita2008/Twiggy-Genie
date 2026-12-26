@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     sim_speed: float = Field(default=20.0, gt=0, le=10000)
     high_value_threshold_inr: int = Field(default=2000, ge=1)
     confirmation_ttl_min: int = Field(default=5, ge=1, le=60)
+    group_invite_ttl_hours: int = Field(default=168, ge=1, le=720)
     max_agent_steps: int = Field(default=8, ge=1, le=50)
     agent_max_output_tokens: int = Field(default=1024, ge=1, le=8192)
     agent_temperature: float = Field(default=0.2, ge=0.0, le=1.0)
@@ -238,6 +239,12 @@ class Settings(BaseSettings):
     def cors_origin_list(self) -> tuple[str, ...]:
         """Return the configured browser origins as a tuple."""
         return tuple(origin for origin in self.cors_origins.split(",") if origin)
+
+    @property
+    def frontend_base_url(self) -> str:
+        """Return the public frontend origin used for invitation links."""
+        origins = self.cors_origin_list
+        return origins[0] if origins else "http://localhost:5173"
 
     @property
     def is_prod(self) -> bool:

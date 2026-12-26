@@ -26,6 +26,7 @@ async def search_restaurants(
     min_spice: int | None = Query(default=None, ge=0, le=5),
     max_spice: int | None = Query(default=None, ge=0, le=5),
     include_closed: bool = False,
+    city: str | None = Query(default=None, max_length=80),
     limit: int = Query(default=10, ge=1, le=25),
     offset: int = Query(default=0, ge=0),
     page: int | None = Query(default=None, ge=1),
@@ -46,6 +47,7 @@ async def search_restaurants(
         include_closed=include_closed,
         limit=limit,
         offset=effective_offset,
+        city=city,
     )
     return SearchResponse.model_validate(payload)
 

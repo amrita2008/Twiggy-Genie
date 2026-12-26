@@ -98,6 +98,14 @@ export function AppRoutes() {
           }
         />
         <Route
+          path="group-order/join/:token"
+          element={
+            <ProtectedRoute>
+              <GroupOrderPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="group-order/:groupId"
           element={
             <ProtectedRoute>

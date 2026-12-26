@@ -19,12 +19,34 @@ from app.services import group_orders as group_order_service
 router = APIRouter(tags=["group_orders"])
 
 
+class GroupOrderRestaurantResponse(BaseModel):
+    id: str
+    name: str
+    city: str
+    is_open: bool
+
+
+class GroupOrderInviteResponse(BaseModel):
+    token: str
+    expires_at: datetime | None = None
+    revoked_at: datetime | None = None
+    url: str
+
+
+class CreateGroupOrderRequest(BaseModel):
+    restaurant_id: str | None = Field(default=None, min_length=1, max_length=64)
+    city: str | None = Field(default=None, min_length=1, max_length=80)
+
+
 class CreateGroupOrderResponse(BaseModel):
     group_order_id: uuid.UUID
     token: str
     status: str
     host_user_id: uuid.UUID
     created_at: datetime
+    token_expires_at: datetime | None = None
+    invite_url: str
+    restaurant: GroupOrderRestaurantResponse | None = None
 
 
 class JoinGroupOrderRequest(BaseModel):
@@ -44,6 +66,7 @@ class GroupOrderItemResponse(BaseModel):
     dish_name: str
     qty: int
     added_by_user_id: uuid.UUID | None
+    added_by_label: str | None = None
     unit_price_inr: int
     line_total_inr: int
     spice_level: int
@@ -53,7 +76,21 @@ class GroupOrderItemResponse(BaseModel):
 class GroupOrderParticipantResponse(BaseModel):
     user_id: uuid.UUID
     role: str
+    label: str
     joined_at: datetime
+
+
+class GroupOrderTrackingEventResponse(BaseModel):
+    status: str
+    at: datetime
+
+
+class GroupOrderTrackingResponse(BaseModel):
+    order_id: uuid.UUID
+    status: str
+    eta_min: int
+    eta_minutes_remaining: int
+    history: list[GroupOrderTrackingEventResponse]
 
 
 class GroupOrderResponse(BaseModel):
@@ -64,8 +101,21 @@ class GroupOrderResponse(BaseModel):
     participants: list[GroupOrderParticipantResponse]
     items: list[GroupOrderItemResponse]
     total_inr: int
+    restaurant: GroupOrderRestaurantResponse | None = None
+    invite: GroupOrderInviteResponse | None = None
+    tracking: GroupOrderTrackingResponse | None = None
     created_at: datetime
     order_id: uuid.UUID | None = None
+
+
+class UpdateGroupRestaurantRequest(BaseModel):
+    restaurant_id: str = Field(min_length=1, max_length=64)
+    city: str | None = Field(default=None, min_length=1, max_length=80)
+
+
+class UpdateGroupRestaurantResponse(BaseModel):
+    group_order_id: uuid.UUID
+    restaurant: GroupOrderRestaurantResponse
 
 
 class AddGroupItemRequest(BaseModel):
@@ -111,8 +161,15 @@ async def create_group_order(
     session: DbSession,
     auth: CurrentAuth,
     settings: AppSettings,
+    request: CreateGroupOrderRequest | None = None,
 ) -> CreateGroupOrderResponse:
-    result = await group_order_service.create_group_order(session, settings, auth.user_id)
+    result = await group_order_service.create_group_order(
+        session,
+        settings,
+        auth.user_id,
+        restaurant_id=request.restaurant_id if request is not None else None,
+        city=request.city if request is not None else None,
+    )
     return CreateGroupOrderResponse(**result)
 
 
@@ -138,6 +195,50 @@ async def get_group_order(
 ) -> GroupOrderResponse:
     result = await group_order_service.get_group_order(session, settings, group_id, auth.user_id)
     return GroupOrderResponse(**result)
+
+
+@router.patch("/api/group-orders/{group_id}", response_model=UpdateGroupRestaurantResponse)
+async def update_group_restaurant(
+    group_id: uuid.UUID,
+    request: UpdateGroupRestaurantRequest,
+    session: DbSession,
+    auth: CurrentAuth,
+    settings: AppSettings,
+) -> UpdateGroupRestaurantResponse:
+    result = await group_order_service.set_group_restaurant(
+        session,
+        settings,
+        group_id,
+        auth.user_id,
+        request.restaurant_id,
+        city=request.city,
+    )
+    return UpdateGroupRestaurantResponse(**result)
+
+
+@router.post("/api/group-orders/{group_id}/invite", response_model=GroupOrderInviteResponse)
+async def rotate_group_invite(
+    group_id: uuid.UUID,
+    session: DbSession,
+    auth: CurrentAuth,
+    settings: AppSettings,
+) -> GroupOrderInviteResponse:
+    result = await group_order_service.rotate_group_invite(
+        session, settings, group_id, auth.user_id
+    )
+    return GroupOrderInviteResponse(**result)
+
+
+@router.delete("/api/group-orders/{group_id}/invite", response_model=dict)
+async def revoke_group_invite(
+    group_id: uuid.UUID,
+    session: DbSession,
+    auth: CurrentAuth,
+    settings: AppSettings,
+) -> dict[str, Any]:
+    return await group_order_service.revoke_group_invite(
+        session, settings, group_id, auth.user_id
+    )
 
 
 @router.post("/api/group-orders/{group_id}/items", response_model=dict)

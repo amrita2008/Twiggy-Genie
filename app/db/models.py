@@ -395,7 +395,16 @@ class GroupOrder(Base):
     host_user_id: Mapped[uuid.UUID] = mapped_column(
         PgUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    restaurant_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("restaurants.id", ondelete="SET NULL"), nullable=True
+    )
     token: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    token_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    token_revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     status: Mapped[str] = mapped_column(
         Text, nullable=False, default="active", server_default=text("'active'")
     )

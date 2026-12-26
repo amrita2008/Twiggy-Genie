@@ -179,3 +179,185 @@ class TrackOrderOutput(BaseModel):
     eta_minutes_remaining: int = Field(description="Remaining simulated minutes until delivery.")
     history: list[OrderEventOutput] = Field(description="Status history in time order.")
     restaurant_name: str = Field(description="Restaurant name.")
+
+
+class GroupOrderRestaurantOutput(BaseModel):
+    id: str = Field(description="Restaurant identifier.")
+    name: str = Field(description="Restaurant name.")
+    city: str = Field(description="Restaurant city.")
+    is_open: bool = Field(description="True when the restaurant is open now.")
+
+
+class GroupOrderParticipantOutput(BaseModel):
+    user_id: uuid.UUID = Field(description="Participant user identifier.")
+    role: str = Field(description="Participant role: host or participant.")
+    label: str = Field(description="Display label such as Host or Participant 2.")
+    joined_at: datetime = Field(description="Time the participant joined.")
+
+
+class GroupOrderItemOutput(BaseModel):
+    id: uuid.UUID = Field(description="Group cart item identifier.")
+    dish_id: str = Field(description="Dish identifier.")
+    dish_name: str = Field(description="Dish name.")
+    qty: int = Field(description="Quantity in the group cart.")
+    added_by_user_id: uuid.UUID | None = Field(
+        default=None, description="User who added this item."
+    )
+    added_by_label: str | None = Field(
+        default=None, description="Display label of the contributing participant."
+    )
+    unit_price_inr: int = Field(description="Current database unit price in INR.")
+    line_total_inr: int = Field(description="Quantity times unit price in INR.")
+
+
+class GroupOrderInviteOutput(BaseModel):
+    token: str = Field(description="Secure invitation token for the group order.")
+    expires_at: datetime | None = Field(description="Invitation expiry time.")
+    revoked_at: datetime | None = Field(description="Time the link was revoked, if any.")
+    url: str = Field(description="Shareable invitation link.")
+
+
+class GroupOrderTrackingEventOutput(BaseModel):
+    status: str = Field(description="Order status at this event.")
+    at: datetime = Field(description="Time the status was reached.")
+
+
+class GroupOrderTrackingOutput(BaseModel):
+    order_id: uuid.UUID = Field(description="Placed combined order identifier.")
+    status: str = Field(description="Current simulated status of the combined order.")
+    eta_min: int = Field(description="Total estimated delivery minutes.")
+    eta_minutes_remaining: int = Field(description="Remaining delivery minutes.")
+    history: list[GroupOrderTrackingEventOutput] = Field(
+        description="Combined order status history in time order."
+    )
+
+
+class CreateGroupOrderOutput(BaseModel):
+    group_order_id: uuid.UUID = Field(description="Created group order identifier.")
+    token: str = Field(description="Secure invitation token for sharing.")
+    status: str = Field(description="Initial group order status.")
+    invite_url: str = Field(description="Shareable invitation link for participants.")
+    expires_at: datetime | None = Field(description="Invitation link expiry time.")
+    restaurant: GroupOrderRestaurantOutput | None = Field(
+        default=None, description="Selected restaurant, when one was provided."
+    )
+
+
+class JoinGroupOrderOutput(BaseModel):
+    group_order_id: uuid.UUID = Field(description="Joined group order identifier.")
+    joined: bool = Field(default=False, description="True when this call joined the group.")
+    rejoined: bool = Field(default=False, description="True when a former member rejoined.")
+    already_joined: bool = Field(
+        default=False, description="True when the user was already an active member."
+    )
+
+
+class GroupOrderViewOutput(BaseModel):
+    group_order_id: uuid.UUID = Field(description="Group order identifier.")
+    status: str = Field(description="Group order status: active, closed or placed.")
+    host_user_id: uuid.UUID = Field(description="Host user identifier.")
+    is_host: bool = Field(description="True when the authenticated user is the host.")
+    restaurant: GroupOrderRestaurantOutput | None = Field(
+        default=None, description="Selected restaurant for this group order."
+    )
+    participants: list[GroupOrderParticipantOutput] = Field(
+        description="Active participants with labels."
+    )
+    items: list[GroupOrderItemOutput] = Field(
+        description="Shared cart items with participant attribution."
+    )
+    total_inr: int = Field(description="Combined group cart total in INR.")
+    order_id: uuid.UUID | None = Field(
+        default=None, description="Placed combined order identifier, when placed."
+    )
+    invite: GroupOrderInviteOutput | None = Field(
+        default=None, description="Invitation details, returned only to the host."
+    )
+    tracking: GroupOrderTrackingOutput | None = Field(
+        default=None, description="Combined order tracking status, when placed."
+    )
+    created_at: datetime = Field(description="Time the group order was created.")
+
+
+class AddGroupOrderItemOutput(BaseModel):
+    group_order_id: uuid.UUID = Field(description="Group order identifier.")
+    item_id: uuid.UUID = Field(description="New group cart item identifier.")
+    dish_id: str = Field(description="Dish identifier.")
+    dish_name: str = Field(description="Dish name.")
+    qty: int = Field(description="Quantity added.")
+    added: bool = Field(description="True when the item was added.")
+
+
+class UpdateGroupOrderItemOutput(BaseModel):
+    item_id: uuid.UUID = Field(description="Updated group cart item identifier.")
+    qty: int = Field(description="New quantity.")
+    updated: bool = Field(description="True when the item was updated.")
+
+
+class RemoveGroupOrderItemOutput(BaseModel):
+    removed: bool = Field(description="True when the item was removed.")
+
+
+class CloseGroupOrderOutput(BaseModel):
+    group_order_id: uuid.UUID = Field(description="Group order identifier.")
+    status: str = Field(description="New group order status, closed.")
+
+
+class PreviewGroupOrderOutput(BaseModel):
+    group_order_id: uuid.UUID = Field(description="Group order identifier.")
+    confirmation_id: uuid.UUID = Field(
+        description="Single-use confirmation id bound to the unchanged group cart."
+    )
+    expires_at: datetime = Field(description="Confirmation expiry time.")
+    summary: str = Field(description="Exact group summary to show to the host.")
+    subtotal_inr: int = Field(description="Combined group subtotal in INR.")
+    total_inr: int = Field(description="Combined group total in INR.")
+    eta_min: int = Field(description="Estimated delivery minutes for the combined order.")
+    delivery_address: str = Field(description="Delivery address for the combined order.")
+    budget_inr: int = Field(description="Effective budget used for this preview.")
+    over_budget: bool = Field(description="True when the total is above the budget.")
+    amount_over_inr: int = Field(description="Amount over budget in INR, or 0.")
+    requires_high_value_ack: bool = Field(
+        description="True when placement needs the exact total acknowledgement."
+    )
+    warnings: list[str] = Field(description="Warnings to show to the host.")
+    item_count: int = Field(description="Number of attributed cart lines.")
+    participants: int = Field(description="Number of active participants.")
+    instructions_for_assistant: str = Field(
+        description="Required assistant behaviour before placing the group order."
+    )
+
+
+class GroupOrderPlacedItemOutput(BaseModel):
+    dish_id: str = Field(description="Dish identifier.")
+    name: str = Field(description="Dish name.")
+    qty: int = Field(description="Ordered quantity.")
+    unit_price_inr: int = Field(description="Unit price in INR at placement.")
+    line_total_inr: int = Field(description="Quantity times unit price in INR.")
+    user_id: uuid.UUID | None = Field(
+        default=None, description="Participant who contributed this line."
+    )
+
+
+class GroupOrderPlacedOrderOutput(BaseModel):
+    id: uuid.UUID = Field(description="Placed combined order identifier.")
+    group_order_id: uuid.UUID | None = Field(
+        default=None, description="Source group order identifier."
+    )
+    restaurant_id: str = Field(description="Restaurant identifier.")
+    restaurant_name: str = Field(description="Restaurant name.")
+    status: str = Field(description="Order status.")
+    total_inr: int = Field(description="Combined order total in INR.")
+    eta_min: int = Field(description="Estimated delivery minutes.")
+    eta_minutes_remaining: int = Field(description="Remaining delivery minutes.")
+    delivery_address: str = Field(description="Delivery address.")
+    placed_at: datetime = Field(description="Placement time.")
+    cancelled_at: datetime | None = Field(description="Cancellation time, if cancelled.")
+    items: list[GroupOrderPlacedItemOutput] = Field(
+        description="Ordered items with participant attribution."
+    )
+    history: list[OrderEventOutput] = Field(description="Order status history.")
+
+
+class PlaceGroupOrderOutput(BaseModel):
+    order: GroupOrderPlacedOrderOutput = Field(description="Placed combined order.")

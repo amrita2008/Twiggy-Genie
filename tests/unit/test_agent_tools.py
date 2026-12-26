@@ -15,10 +15,10 @@ from app.agent.tools import ALLOWED_TOOLS, tool_specs, validate_tool_arguments
 from app.llm.fake import tool_response
 
 
-def test_tool_specs_match_exactly_eight_allowed_tools() -> None:
+def test_tool_specs_match_all_allowed_tools() -> None:
     specs = tool_specs()
     assert {spec.name for spec in specs} == set(ALLOWED_TOOLS)
-    assert len(specs) == 8
+    assert len(specs) == 18
     # tool_specs returns fresh copies.
     specs[0].description = "changed"
     assert tool_specs()[0].description != "changed"
@@ -38,6 +38,27 @@ def test_tool_specs_match_exactly_eight_allowed_tools() -> None:
         ("place_order", {"confirmation_id": "x" * 36, "acknowledge_high_value": True}),
         ("track_order", {"order_id": "y" * 36}),
         ("cancel_order", {"order_id": "z" * 36}),
+        ("create_group_order", {}),
+        ("create_group_order", {"restaurant_id": "P2R1", "city": "Bengaluru"}),
+        ("join_group_order", {"invite_token": "tok"}),
+        ("view_group_order", {"group_order_id": "g" * 36}),
+        ("add_group_order_item", {"group_order_id": "g" * 36, "dish_id": "D1", "qty": 2}),
+        (
+            "update_group_order_item",
+            {"group_order_id": "g" * 36, "item_id": "i" * 36, "qty": 1},
+        ),
+        ("remove_group_order_item", {"group_order_id": "g" * 36, "item_id": "i" * 36}),
+        ("close_group_order", {"group_order_id": "g" * 36}),
+        ("preview_group_order", {"group_order_id": "g" * 36}),
+        (
+            "place_group_order",
+            {
+                "group_order_id": "g" * 36,
+                "confirmation_id": "c" * 36,
+                "acknowledge_high_value_total_inr": 2001,
+            },
+        ),
+        ("track_group_order", {"group_order_id": "g" * 36}),
     ],
 )
 def test_valid_tool_arguments_accepted(name: str, arguments: dict[str, object]) -> None:
@@ -61,6 +82,12 @@ def test_valid_tool_arguments_accepted(name: str, arguments: dict[str, object]) 
         ("cancel_order", {"order_id": "z" * 36, "bypass": True}),
         ("search_restaurants", {"limit": 100}),
         ("search_restaurants", {"min_spice": 9}),
+        ("add_group_order_item", {"group_order_id": "g" * 36, "dish_id": "D1", "qty": 21}),
+        ("place_group_order", {"group_order_id": "g" * 36}),
+        (
+            "place_group_order",
+            {"group_order_id": "g" * 36, "confirmation_id": "c" * 36, "approve": True},
+        ),
     ],
 )
 def test_invalid_or_crafted_tool_arguments_rejected(

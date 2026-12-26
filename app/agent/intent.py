@@ -73,6 +73,12 @@ _APPROVAL_PHRASES = [
     r"i (approve|confirm|agree)( this order| the order| to (place|order) (it|the order))?",
     r"i (approve|confirm) (this|the) (order|purchase)",
     r"yes[, ]+i (approve|confirm|agree)( this order| the order)?",
+    r"place (the |this |my )?group order( please)?",
+    r"confirm (the |this |my )?group order( please)?",
+    r"order (the |this |my )?group order( please)?",
+    r"yes[, ]+(please )?(place|confirm|order) (the |this |my )?group order( please)?",
+    r"i (approve|confirm|agree)( to)? (place )?(the |this |my )?group order",
+    r"(group order|the group order) (place|confirm|order) kar do",
 ]
 
 _APPROVAL_PATTERNS = [re.compile(rf"^{pattern}$", re.IGNORECASE) for pattern in _APPROVAL_PHRASES]
@@ -89,7 +95,9 @@ _HIGH_VALUE_PHRASES = [
     r"yes[, ]+(please )?(go ahead|proceed|place|confirm|order)( it| the order)?[, ]+"
     r"(i (understand|acknowledge|accept)|the total is fine|total is okay)",
     r"i acknowledge the (high value( total)?|total|amount|₹?\d+)( of ₹?\d+)?"
-    r"( and)?( confirm| approve| agree)?( the order| this order| it)?",
+    r"( and)?( confirm| approve| agree)?( the order| this order| the group order| it)?",
+    r"yes[, ]+i (understand|acknowledge|accept) the (high value( total)?|total|amount)"
+    r"( of ₹?\d+)? and (confirm|approve|agree)( the group order| this group order)?",
 ]
 _HIGH_VALUE_PATTERNS = [
     re.compile(rf"^{pattern}$", re.IGNORECASE) for pattern in _HIGH_VALUE_PHRASES

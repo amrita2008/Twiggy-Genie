@@ -9,6 +9,16 @@ export const TOOL_LABELS: Record<string, string> = {
   place_order: 'Placing your order',
   track_order: 'Checking your order',
   cancel_order: 'Cancelling your order',
+  create_group_order: 'Starting a group order',
+  join_group_order: 'Joining a group order',
+  view_group_order: 'Checking the group order',
+  add_group_order_item: 'Adding a group item',
+  update_group_order_item: 'Updating a group item',
+  remove_group_order_item: 'Removing a group item',
+  close_group_order: 'Closing the group order',
+  preview_group_order: 'Preparing the group summary',
+  place_group_order: 'Placing the group order',
+  track_group_order: 'Tracking the group order',
 }
 
 export function toolLabel(tool: string): string {
@@ -29,6 +39,11 @@ const SAFETY_CODES = new Set([
   'CONFIRMATION_USED',
   'CONFIRMATION_NOT_FOUND',
   'CART_RESTAURANT_MISMATCH',
+  'PLACE_GROUP_ORDER_REQUIRES_APPROVAL',
+  'INVITATION_INVALID',
+  'INVITATION_EXPIRED',
+  'INVITATION_REVOKED',
+  'GROUP_ORDER_ALREADY_PLACED',
 ])
 
 const SAFETY_COPY: Record<string, string> = {
@@ -45,6 +60,11 @@ const SAFETY_COPY: Record<string, string> = {
   CONFIRMATION_USED: 'This confirmation was already used.',
   CONFIRMATION_NOT_FOUND: 'This order confirmation is no longer available.',
   CART_RESTAURANT_MISMATCH: 'Your cart already has food from another restaurant.',
+  PLACE_GROUP_ORDER_REQUIRES_APPROVAL: 'The host needs to approve the exact group order first.',
+  INVITATION_INVALID: 'This invitation link is not valid.',
+  INVITATION_EXPIRED: 'This invitation link has expired.',
+  INVITATION_REVOKED: 'This invitation link was revoked.',
+  GROUP_ORDER_ALREADY_PLACED: 'This group order was already placed.',
   REPEATED_TOOL_CALL: 'Genie stopped because it repeated the same action.',
   MAX_AGENT_STEPS: 'Genie reached the step limit for this request.',
   RATE_LIMITED: 'Too many requests. Wait a moment and try again.',
@@ -140,6 +160,38 @@ export function summarizeToolResult(tool: string, result: unknown): string {
     case 'cancel_order': {
       const status = typeof data.status === 'string' ? data.status.replaceAll('_', ' ').toLowerCase() : ''
       return status === 'cancelled' ? 'Order cancelled' : 'Cancellation request completed'
+    }
+    case 'create_group_order': {
+      const url = typeof data.invite_url === 'string' ? data.invite_url : null
+      return url ? `Group created · ${url}` : 'Group order created'
+    }
+    case 'join_group_order':
+      return 'Joined the group order'
+    case 'view_group_order':
+    case 'track_group_order': {
+      const total = typeof data.total_inr === 'number' ? data.total_inr : null
+      const status = typeof data.status === 'string' ? data.status.replaceAll('_', ' ').toLowerCase() : ''
+      if (total !== null) return `Group total ${formatInr(total)}${status ? ` · ${status}` : ''}`
+      return status ? `Group status: ${status}` : 'Group order checked'
+    }
+    case 'add_group_order_item':
+      return typeof data.dish_name === 'string' ? `Added ${data.dish_name}` : 'Group item added'
+    case 'update_group_order_item':
+    case 'remove_group_order_item':
+      return 'Group cart updated'
+    case 'close_group_order':
+      return 'Group order closed'
+    case 'preview_group_order': {
+      const total = typeof data.total_inr === 'number' ? data.total_inr : null
+      const highValue = data.requires_high_value_ack === true
+      return total !== null
+        ? `Group summary ready · ${formatInr(total)}${highValue ? ' · high value' : ''}`
+        : 'Group summary ready'
+    }
+    case 'place_group_order': {
+      const order = asRecord(data.order)
+      const status = order && typeof order.status === 'string' ? order.status : ''
+      return status === 'PLACED' ? 'Group order placed and confirmed' : 'Group order request completed'
     }
     default:
       return 'Done'

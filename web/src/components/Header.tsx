@@ -10,6 +10,7 @@ import {
   ShoppingBag,
   User as UserIcon,
   ReceiptText,
+  Users,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useCart } from '../context/CartContext'
@@ -23,6 +24,7 @@ const NAV_LINKS = [
   { to: '/#offers', label: 'Offers' },
   { to: '/genie', label: 'Genie' },
   { to: '/orders', label: 'Orders' },
+  { to: '/group-order', label: 'Group order' },
 ]
 
 function navClass({ isActive }: { isActive: boolean }) {
@@ -253,6 +255,7 @@ const MOBILE_NAV = [
   { to: '/explore', label: 'Explore', icon: Compass },
   { to: '/genie', label: 'Genie', icon: MessageCircle, center: true },
   { to: '/orders', label: 'Orders', icon: ReceiptText },
+  { to: '/group-order', label: 'Group', icon: Users },
 ]
 
 export function MobileNav() {
@@ -266,7 +269,7 @@ export function MobileNav() {
       className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white md:hidden"
       aria-label="Mobile navigation"
     >
-      <div className="mx-auto grid max-w-lg grid-cols-5 items-end px-1 pb-1 pt-1.5">
+      <div className="mx-auto grid max-w-lg grid-cols-6 items-end px-1 pb-1 pt-1.5">
         {MOBILE_NAV.map((item) => {
           const Icon = item.icon
           return (

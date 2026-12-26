@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import { errorEnvelope, json } from '../test/mockApi'
 import { TEST_USER, renderApp } from '../test/renderApp'
@@ -253,5 +253,304 @@ describe('GroupOrderPage placement flow', () => {
     await screen.findByRole('heading', { name: 'Group order' })
     expect(screen.queryByRole('button', { name: 'Preview group order' })).not.toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: /I approve/i })).not.toBeInTheDocument()
+  })
+
+  it('creates a group with a selected city and restaurant and copies the secure invite link', async () => {
+    const activeGroup = makeGroup({
+      group_order_id: 'g-new',
+      status: 'active',
+      restaurant: { id: 'R001', name: 'Chaat Hub 1', city: 'Bengaluru', is_open: true },
+      invite: {
+        token: 'secure-token',
+        expires_at: new Date(Date.now() + 86400000).toISOString(),
+        revoked_at: null,
+        url: 'https://example.test/group-order/join/secure-token',
+      },
+      participants: [
+        {
+          user_id: TEST_USER.user_id,
+          role: 'host',
+          label: 'Host',
+          joined_at: new Date().toISOString(),
+        },
+      ],
+      items: [],
+      total_inr: 0,
+    })
+    const { calls, user } = renderApp({
+      route: '/group-order',
+      routes: [
+        {
+          method: 'GET',
+          path: '/api/restaurants?city=Bengaluru&limit=25',
+          handler: json({
+            results: [
+              {
+                restaurant_id: 'R001',
+                name: 'Chaat Hub 1',
+                cuisines: ['Street Food'],
+                rating: 4.5,
+                is_open: true,
+                distance_km: 1.2,
+                eta_min: 20,
+                description_clean: null,
+                matching_dishes: [],
+              },
+            ],
+            hidden_for_safety: 0,
+            hidden_unverified: 0,
+            applied_profile: { diet: 'veg', allergens: ['peanut'] },
+          }),
+        },
+        {
+          method: 'POST',
+          path: '/api/group-orders',
+          handler: json({
+            group_order_id: 'g-new',
+            token: 'secure-token',
+            status: 'active',
+            host_user_id: TEST_USER.user_id,
+            created_at: new Date().toISOString(),
+            token_expires_at: new Date(Date.now() + 86400000).toISOString(),
+            invite_url: 'https://example.test/group-order/join/secure-token',
+            restaurant: { id: 'R001', name: 'Chaat Hub 1', city: 'Bengaluru', is_open: true },
+          }),
+        },
+        {
+          method: 'GET',
+          path: '/api/restaurants/R001/menu',
+          handler: json({
+            restaurant: {
+              id: 'R001',
+              name: 'Chaat Hub 1',
+              is_open: true,
+              eta_min: 20,
+              description_clean: null,
+            },
+            dishes: [],
+            hidden_for_safety: 0,
+            hidden_unverified: 0,
+          }),
+        },
+        {
+          method: 'GET',
+          path: '/api/group-orders/g-new',
+          handler: json(activeGroup),
+        },
+      ],
+    })
+
+    await screen.findByRole('heading', { name: 'Start a new group order' })
+    await screen.findByRole('radio')
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText')
+    await user.click(screen.getByRole('button', { name: 'Create group order' }))
+
+    expect(await screen.findByRole('heading', { name: 'Your group order' })).toBeInTheDocument()
+    const createCall = calls.find(
+      (call) => call.method === 'POST' && call.pathname === '/api/group-orders',
+    )
+    expect(createCall?.body).toEqual({ restaurant_id: 'R001', city: 'Bengaluru' })
+    const inviteField = screen.getByLabelText('Invitation link') as HTMLInputElement
+    expect(inviteField.value).toContain('/group-order/join/secure-token')
+    await user.click(screen.getByRole('button', { name: /Copy invite link/i }))
+    expect(await screen.findByRole('button', { name: 'Copied!' })).toBeInTheDocument()
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringContaining('/group-order/join/secure-token'),
+    )
+  })
+
+  it('joins from an invitation link and shows the restaurant and attributed cart', async () => {
+    const participantGroup = makeGroup({
+      status: 'active',
+      host_user_id: '22222222-2222-2222-2222-222222222222',
+      is_host: false,
+      participants: [
+        {
+          user_id: '22222222-2222-2222-2222-222222222222',
+          role: 'host',
+          label: 'Host',
+          joined_at: new Date().toISOString(),
+        },
+        {
+          user_id: TEST_USER.user_id,
+          role: 'participant',
+          label: 'Participant 2',
+          joined_at: new Date().toISOString(),
+        },
+      ],
+      items: [
+        {
+          id: 'item-1',
+          dish_id: 'D0001',
+          dish_name: 'Pani Puri',
+          qty: 2,
+          added_by_user_id: '22222222-2222-2222-2222-222222222222',
+          added_by_label: 'Host',
+          unit_price_inr: 120,
+          line_total_inr: 240,
+          spice_level: 2,
+          kind: 'veg',
+        },
+      ],
+      restaurant: { id: 'R001', name: 'Group Kitchen', city: 'Bengaluru', is_open: true },
+      total_inr: 240,
+    })
+    const { calls } = renderApp({
+      route: '/group-order/join/invite-token',
+      routes: [
+        {
+          method: 'POST',
+          path: '/api/group-orders/join',
+          handler: json({ group_order_id: GROUP_ID, joined: true }),
+        },
+        {
+          method: 'GET',
+          path: `/api/group-orders/${GROUP_ID}`,
+          handler: json(participantGroup),
+        },
+        {
+          method: 'GET',
+          path: '/api/restaurants/R001/menu',
+          handler: json({
+            restaurant: {
+              id: 'R001',
+              name: 'Group Kitchen',
+              is_open: true,
+              eta_min: 20,
+              description_clean: null,
+            },
+            dishes: [],
+            hidden_for_safety: 0,
+            hidden_unverified: 0,
+          }),
+        },
+      ],
+    })
+
+    expect(await screen.findByRole('heading', { name: 'Group order' })).toBeInTheDocument()
+    const joinCall = calls.find(
+      (call) => call.method === 'POST' && call.pathname === '/api/group-orders/join',
+    )
+    expect(joinCall?.body).toEqual({ token: 'invite-token' })
+    expect(screen.getAllByText(/Group Kitchen/).length).toBeGreaterThan(0)
+    expect(screen.getByText('Host — Pani Puri × 2')).toBeInTheDocument()
+    expect(screen.getByText(/Participant 2/)).toBeInTheDocument()
+  })
+
+  it('sends an unauthenticated invitation visitor to login and keeps the return path', async () => {
+    renderApp({ authenticated: false, route: '/group-order/join/invite-token' })
+    expect(await screen.findByRole('heading', { name: 'Log in' })).toBeInTheDocument()
+    const signupLink = screen.getByRole('link', { name: /Create an account/i })
+    expect(signupLink.getAttribute('href')).toContain(
+      encodeURIComponent('/group-order/join/invite-token'),
+    )
+  })
+
+  it('lets a participant add a quantity from the menu and lets the host remove another contribution', async () => {
+    const groupWithGuestItem = makeGroup({
+      status: 'active',
+      restaurant: { id: 'R001', name: 'Group Kitchen', city: 'Bengaluru', is_open: true },
+      participants: [
+        {
+          user_id: TEST_USER.user_id,
+          role: 'host',
+          label: 'Host',
+          joined_at: new Date().toISOString(),
+        },
+        {
+          user_id: '22222222-2222-2222-2222-222222222222',
+          role: 'participant',
+          label: 'Participant 2',
+          joined_at: new Date().toISOString(),
+        },
+      ],
+      items: [
+        {
+          id: 'item-guest',
+          dish_id: 'D0002',
+          dish_name: 'Group Dosa',
+          qty: 1,
+          added_by_user_id: '22222222-2222-2222-2222-222222222222',
+          added_by_label: 'Participant 2',
+          unit_price_inr: 120,
+          line_total_inr: 120,
+          spice_level: 2,
+          kind: 'veg',
+        },
+      ],
+      total_inr: 120,
+    })
+    const { calls, user } = renderApp({
+      route: `/group-order/${GROUP_ID}`,
+      routes: [
+        {
+          method: 'GET',
+          path: `/api/group-orders/${GROUP_ID}`,
+          handler: json(groupWithGuestItem),
+        },
+        {
+          method: 'GET',
+          path: '/api/restaurants/R001/menu',
+          handler: json({
+            restaurant: {
+              id: 'R001',
+              name: 'Group Kitchen',
+              is_open: true,
+              eta_min: 20,
+              description_clean: null,
+            },
+            dishes: [
+              {
+                dish_id: 'D0001',
+                name: 'Pani Puri',
+                price_inr: 50,
+                spice_level: 2,
+                kind: 'veg',
+                jain_friendly: false,
+                prep_time_min: 5,
+                allergen_info: 'verified',
+                allergens: [],
+                vegan_compatible: true,
+                description_clean: null,
+                safe_for_you: true,
+              },
+            ],
+            hidden_for_safety: 0,
+            hidden_unverified: 0,
+          }),
+        },
+        {
+          method: 'POST',
+          path: `/api/group-orders/${GROUP_ID}/items`,
+          handler: json({ group_order_id: GROUP_ID, item_id: 'item-new', added: true }),
+        },
+        {
+          method: 'DELETE',
+          path: `/api/group-orders/${GROUP_ID}/items/item-guest`,
+          handler: json({ removed: true }),
+        },
+      ],
+    })
+
+    await screen.findByRole('heading', { name: 'Your group order' })
+    const quantity = await screen.findByLabelText('Quantity for Pani Puri')
+    await user.click(quantity)
+    await user.keyboard('2')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    const addCall = calls.find(
+      (call) => call.method === 'POST' && call.pathname === `/api/group-orders/${GROUP_ID}/items`,
+    )
+    expect(addCall?.body).toEqual({ dish_id: 'D0001', qty: 2 })
+
+    await user.click(
+      screen.getByRole('button', { name: 'Remove Group Dosa added by Participant 2' }),
+    )
+    expect(
+      calls.some(
+        (call) =>
+          call.method === 'DELETE' &&
+          call.pathname === `/api/group-orders/${GROUP_ID}/items/item-guest`,
+      ),
+    ).toBe(true)
   })
 })

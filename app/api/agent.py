@@ -20,6 +20,7 @@ from app.agent.conversation import (
     get_session,
     list_sessions,
 )
+from app.agent.group_client import GroupToolClient
 from app.agent.mcp_client import McpToolClient
 from app.agent.orchestrator import AgentEvent, AgentOrchestrator
 from app.auth.dependencies import CurrentAuth, extract_request_token
@@ -275,6 +276,9 @@ def _orchestrator(
         database=database,
         settings=settings,
         mcp_client=McpToolClient(request.app, timeout_seconds=settings.agent_tool_timeout_seconds),
+        group_client=GroupToolClient(
+            request.app, timeout_seconds=settings.agent_tool_timeout_seconds
+        ),
     )
 
 

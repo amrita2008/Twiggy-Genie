@@ -17,7 +17,7 @@ from fastapi import FastAPI
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
-from app.agent.tools import ALLOWED_TOOLS
+from app.agent.tools import MCP_TOOL_NAMES
 
 MCP_BASE_URL = "http://testserver"
 MCP_ENDPOINT = "http://testserver/mcp"
@@ -97,7 +97,7 @@ class McpToolClient:
         tool_name: str,
         arguments: dict[str, Any],
     ) -> dict[str, Any]:
-        if tool_name not in ALLOWED_TOOLS:
+        if tool_name not in MCP_TOOL_NAMES:
             raise McpClientError("UNKNOWN_TOOL", "Unknown MCP tool")
         try:
             return await asyncio.wait_for(

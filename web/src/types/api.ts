@@ -282,6 +282,7 @@ export interface GroupOrderItem {
   dish_name: string
   qty: number
   added_by_user_id: string | null
+  added_by_label?: string | null
   unit_price_inr: number
   line_total_inr: number
   spice_level: number
@@ -291,7 +292,46 @@ export interface GroupOrderItem {
 export interface GroupOrderParticipant {
   user_id: string
   role: string
+  label?: string
   joined_at: string
+}
+
+export interface GroupOrderRestaurant {
+  id: string
+  name: string
+  city: string
+  is_open: boolean
+}
+
+export interface GroupOrderInvite {
+  token: string
+  expires_at: string | null
+  revoked_at: string | null
+  url: string
+}
+
+export interface GroupOrderTrackingEvent {
+  status: string
+  at: string
+}
+
+export interface GroupOrderTracking {
+  order_id: string
+  status: string
+  eta_min: number
+  eta_minutes_remaining: number
+  history: GroupOrderTrackingEvent[]
+}
+
+export interface GroupOrderCreateResponse {
+  group_order_id: string
+  token: string
+  status: string
+  host_user_id: string
+  created_at: string
+  token_expires_at: string | null
+  invite_url: string
+  restaurant: GroupOrderRestaurant | null
 }
 
 export interface GroupOrderResponse {
@@ -302,6 +342,9 @@ export interface GroupOrderResponse {
   participants: GroupOrderParticipant[]
   items: GroupOrderItem[]
   total_inr: number
+  restaurant?: GroupOrderRestaurant | null
+  invite?: GroupOrderInvite | null
+  tracking?: GroupOrderTracking | null
   created_at: string
   order_id?: string | null
 }

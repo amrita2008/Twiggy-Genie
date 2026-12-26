@@ -1,4 +1,4 @@
-"""Registration of the eight public MCP tools."""
+"""Registration of the public MCP commerce tools."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from app.mcp.tools.restaurants import register_restaurant_tools
 
 
 def register_tools(server: MCPServer, runtime: McpRuntime) -> None:
-    """Register exactly the eight Phase 3 tools on the MCP server."""
+    """Register the eight public MCP commerce tools."""
     register_restaurant_tools(server, runtime)
     register_cart_tools(server, runtime)
     register_order_tools(server, runtime)

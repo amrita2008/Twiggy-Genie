@@ -3,6 +3,8 @@ import type {
   Cart,
   ConversationHistoryResponse,
   ConversationSummary,
+  GroupOrderCreateResponse,
+  GroupOrderInvite,
   GroupOrderPreviewResponse,
   GroupOrderResponse,
   MenuResponse,
@@ -153,6 +155,7 @@ export interface SearchParams {
   min_spice?: number
   max_spice?: number
   include_closed?: boolean
+  city?: string
   limit?: number
   offset?: number
 }
@@ -170,6 +173,7 @@ export const restaurantsApi = {
         min_spice: params.min_spice,
         max_spice: params.max_spice,
         include_closed: params.include_closed ? true : undefined,
+        city: params.city || undefined,
         limit: params.limit,
         offset: params.offset,
       })}`,
@@ -213,7 +217,25 @@ export const ordersApi = {
 }
 
 export const groupOrderApi = {
-  create: () => apiRequest<GroupOrderResponse>('/api/group-orders', { method: 'POST' }),
+  create: (input: { restaurant_id?: string; city?: string } = {}) =>
+    apiRequest<GroupOrderCreateResponse>('/api/group-orders', {
+      method: 'POST',
+      body: input,
+    }),
+  setRestaurant: (groupId: string, restaurantId: string, city?: string) =>
+    apiRequest<{ group_order_id: string; restaurant: { id: string; name: string; city: string; is_open: boolean } }>(
+      `/api/group-orders/${encodeURIComponent(groupId)}`,
+      { method: 'PATCH', body: { restaurant_id: restaurantId, city } },
+    ),
+  rotateInvite: (groupId: string) =>
+    apiRequest<GroupOrderInvite>(`/api/group-orders/${encodeURIComponent(groupId)}/invite`, {
+      method: 'POST',
+    }),
+  revokeInvite: (groupId: string) =>
+    apiRequest<{ group_order_id: string; revoked: boolean }>(
+      `/api/group-orders/${encodeURIComponent(groupId)}/invite`,
+      { method: 'DELETE' },
+    ),
   join: (token: string) =>
     apiRequest<{ group_order_id: string; joined?: boolean; rejoined?: boolean; already_joined?: boolean }>(
       '/api/group-orders/join',

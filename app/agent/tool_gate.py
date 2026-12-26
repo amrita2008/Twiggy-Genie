@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.tools import ALLOWED_TOOLS
-from app.db.models import AgentApproval, Cart, CartItem, Confirmation, Dish
+from app.db.models import AgentApproval, Cart, CartItem, Confirmation, Dish, GroupOrderItem
 
 
 def _utc(value: datetime) -> datetime:
@@ -53,6 +53,8 @@ class ConfirmationSnapshot:
     total_inr: int | None = None
     budget_inr: int | None = None
     budget_enforced: bool = False
+    kind: str = "order"
+    group_order_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,7 @@ class ToolGateDecision:
     reason: str | None = None
     approval_id: uuid.UUID | None = None
     acknowledge_high_value: bool = False
+    high_value_total_inr: int | None = None
 
 
 def evaluate_place_order(
@@ -138,6 +141,82 @@ def evaluate_place_order(
     )
 
 
+def evaluate_place_group_order(
+    *,
+    requested_group_id: str | uuid.UUID,
+    requested_confirmation_id: str | uuid.UUID,
+    user_id: uuid.UUID,
+    session_id: uuid.UUID,
+    approval: ApprovalSnapshot | None,
+    other_approval_exists: bool,
+    confirmation: ConfirmationSnapshot | None,
+    stated_budget_inr: int | None = None,
+    now: datetime | None = None,
+) -> ToolGateDecision:
+    """Pure deterministic decision for ``place_group_order``."""
+    current = _utc(now or datetime.now(UTC))
+
+    try:
+        confirmation_id = uuid.UUID(str(requested_confirmation_id))
+        group_id = uuid.UUID(str(requested_group_id))
+    except (ValueError, AttributeError, TypeError):
+        return ToolGateDecision(False, "CONFIRMATION_NOT_FOUND")
+
+    if approval is None:
+        if other_approval_exists:
+            return ToolGateDecision(False, "APPROVAL_CONFIRMATION_MISMATCH")
+        return ToolGateDecision(False, "PLACE_GROUP_ORDER_REQUIRES_APPROVAL")
+
+    if (
+        approval.user_id != user_id
+        or approval.session_id != session_id
+        or approval.confirmation_id != confirmation_id
+    ):
+        return ToolGateDecision(False, "APPROVAL_CONFIRMATION_MISMATCH")
+    if approval.consumed_at is not None:
+        return ToolGateDecision(False, "CONFIRMATION_USED")
+    if _utc(approval.expires_at) <= current:
+        return ToolGateDecision(False, "CONFIRMATION_EXPIRED")
+    if approval.approved_at is None:
+        return ToolGateDecision(False, "PLACE_GROUP_ORDER_REQUIRES_APPROVAL")
+
+    if confirmation is None:
+        return ToolGateDecision(False, "CONFIRMATION_NOT_FOUND")
+    if (
+        confirmation.user_id != user_id
+        or confirmation.id != confirmation_id
+        or confirmation.kind != "group"
+        or confirmation.group_order_id != group_id
+    ):
+        return ToolGateDecision(False, "CONFIRMATION_NOT_FOUND")
+    if confirmation.used_at is not None:
+        return ToolGateDecision(False, "CONFIRMATION_USED")
+    if _utc(confirmation.expires_at) <= current:
+        return ToolGateDecision(False, "CONFIRMATION_EXPIRED")
+
+    requires_ack = confirmation.requires_high_value_ack or approval.requires_high_value_ack
+    if requires_ack and approval.high_value_acked_at is None:
+        return ToolGateDecision(False, "HIGH_VALUE_ACK_REQUIRED")
+
+    if stated_budget_inr is not None:
+        if not confirmation.budget_enforced or confirmation.budget_inr != stated_budget_inr:
+            return ToolGateDecision(False, "BUDGET_CHANGED")
+    elif confirmation.budget_enforced:
+        return ToolGateDecision(False, "BUDGET_CHANGED")
+    if confirmation.budget_enforced:
+        if confirmation.budget_inr is None or confirmation.budget_inr <= 0:
+            return ToolGateDecision(False, "BUDGET_CHANGED")
+        if confirmation.total_inr is not None and confirmation.total_inr > confirmation.budget_inr:
+            return ToolGateDecision(False, "BUDGET_EXCEEDED")
+
+    return ToolGateDecision(
+        True,
+        approval_id=approval.id,
+        acknowledge_high_value=requires_ack,
+        high_value_total_inr=confirmation.total_inr if requires_ack else None,
+    )
+
+
 class ToolGate:
     """Database-backed Tool Gate applied to every model-requested tool call."""
 
@@ -195,6 +274,44 @@ class ToolGate:
                 now=now,
             )
 
+        if tool_name == "place_group_order":
+            raw_confirmation = arguments.get("confirmation_id")
+            try:
+                confirmation_id = uuid.UUID(str(raw_confirmation))
+            except (ValueError, AttributeError, TypeError):
+                return ToolGateDecision(False, "CONFIRMATION_NOT_FOUND")
+
+            approval_row = await session.scalar(
+                select(AgentApproval).where(
+                    AgentApproval.user_id == user_id,
+                    AgentApproval.session_id == session_id,
+                    AgentApproval.confirmation_id == confirmation_id,
+                )
+            )
+            other_row = await session.scalar(
+                select(AgentApproval.id).where(
+                    AgentApproval.user_id == user_id,
+                    AgentApproval.session_id == session_id,
+                )
+            )
+            confirmation_row = await session.scalar(
+                select(Confirmation).where(
+                    Confirmation.id == confirmation_id,
+                    Confirmation.user_id == user_id,
+                )
+            )
+            return evaluate_place_group_order(
+                requested_group_id=str(arguments.get("group_order_id", "")),
+                requested_confirmation_id=confirmation_id,
+                user_id=user_id,
+                session_id=session_id,
+                approval=_snapshot(approval_row),
+                other_approval_exists=other_row is not None,
+                confirmation=_confirmation_snapshot(confirmation_row),
+                stated_budget_inr=stated_budget_inr,
+                now=now,
+            )
+
         if tool_name == "cancel_order":
             if not explicit_cancel_intent:
                 return ToolGateDecision(False, "CANCEL_ORDER_REQUIRES_EXPLICIT_INTENT")
@@ -209,8 +326,57 @@ class ToolGate:
                 subtotal = await _current_cart_subtotal(session, user_id)
                 if subtotal > stated_budget_inr:
                     return ToolGateDecision(False, "BUDGET_EXCEEDED")
+            elif tool_name == "preview_group_order":
+                group_id = _parse_uuid(arguments.get("group_order_id"))
+                if group_id is not None:
+                    subtotal = await _current_group_subtotal(session, group_id)
+                    if subtotal > stated_budget_inr:
+                        return ToolGateDecision(False, "BUDGET_EXCEEDED")
+            elif tool_name == "add_group_order_item":
+                group_id = _parse_uuid(arguments.get("group_order_id"))
+                projected = await _projected_group_subtotal(session, group_id, arguments)
+                if projected is not None and projected > stated_budget_inr:
+                    return ToolGateDecision(False, "BUDGET_EXCEEDED")
 
         return ToolGateDecision(True)
+
+
+def _parse_uuid(value: Any) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+async def _current_group_subtotal(session: AsyncSession, group_id: uuid.UUID) -> int:
+    rows = (
+        await session.execute(
+            select(Dish.price_inr, GroupOrderItem.qty)
+            .join(Dish, Dish.id == GroupOrderItem.dish_id)
+            .where(GroupOrderItem.group_order_id == group_id)
+        )
+    ).all()
+    return sum(int(price) * int(qty) for price, qty in rows)
+
+
+async def _projected_group_subtotal(
+    session: AsyncSession,
+    group_id: uuid.UUID | None,
+    arguments: dict[str, Any],
+) -> int | None:
+    if group_id is None:
+        return None
+    dish_id = arguments.get("dish_id")
+    qty = arguments.get("qty", 1)
+    if not isinstance(dish_id, str) or not dish_id:
+        return None
+    if not isinstance(qty, int) or isinstance(qty, bool) or not 1 <= qty <= 20:
+        return None
+    dish = await session.get(Dish, dish_id)
+    if dish is None:
+        return None
+    subtotal = await _current_group_subtotal(session, group_id)
+    return subtotal + int(dish.price_inr) * qty
 
 
 async def _current_cart_subtotal(session: AsyncSession, user_id: uuid.UUID) -> int:
@@ -296,6 +462,8 @@ def _confirmation_snapshot(row: Confirmation | None) -> ConfirmationSnapshot | N
         total_inr=row.total_inr,
         budget_inr=budget_inr,
         budget_enforced=snapshot.get("budget_enforced") is True,
+        kind=row.kind,
+        group_order_id=row.group_order_id,
     )
 
 

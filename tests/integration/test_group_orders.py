@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -12,9 +13,17 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.config import Settings
-from app.db.models import Confirmation, GroupOrderItem, Order, OrderItem, Profile, Restaurant
+from app.db.models import (
+    Confirmation,
+    GroupOrder,
+    GroupOrderItem,
+    Order,
+    OrderItem,
+    Profile,
+    Restaurant,
+)
 from app.db.session import Database
-from app.domain.enums import Diet
+from app.domain.enums import Diet, DishKind
 from app.services import group_orders as group_order_service
 from app.services.group_orders import stream_group_events
 from tests.integration.commerce_support import (
@@ -785,3 +794,385 @@ async def test_group_item_restaurant_mismatch_and_budget_enforcement(
     )
     assert budget_blocked.status_code == 409
     assert budget_blocked.json()["error"]["code"] == "BUDGET_EXCEEDED"
+
+
+async def test_create_group_with_restaurant_city_and_expiring_invite(
+    app_client: AsyncClient, postgres_url: str
+) -> None:
+    prefix = unique_prefix()
+    rid = f"{prefix}R1"
+    dish_id = f"{prefix}D1"
+    await insert_rows(
+        postgres_url,
+        make_restaurant(rid, name="Collab Kitchen", city="Bengaluru"),
+        make_dish(dish_id, rid, name="Collab Dosa", allergens=[], price_inr=120),
+    )
+    host_id, host_token = await _signup_with_token(app_client, diet="veg")
+
+    mismatch = await app_client.post(
+        "/api/group-orders",
+        json={"restaurant_id": rid, "city": "Mumbai"},
+        headers=_auth(host_token),
+    )
+    assert mismatch.status_code == 400
+
+    created = await app_client.post(
+        "/api/group-orders",
+        json={"restaurant_id": rid, "city": "Bengaluru"},
+        headers=_auth(host_token),
+    )
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert body["token"] != body["group_order_id"]
+    assert body["invite_url"].endswith(f"/group-order/join/{body['token']}")
+    assert body["token_expires_at"] is not None
+    assert body["restaurant"]["id"] == rid
+    assert body["restaurant"]["city"] == "Bengaluru"
+    assert body["host_user_id"] == host_id
+
+    view = await app_client.get(
+        f"/api/group-orders/{body['group_order_id']}", headers=_auth(host_token)
+    )
+    assert view.status_code == 200, view.text
+    view_body = view.json()
+    assert view_body["invite"]["token"] == body["token"]
+    assert view_body["invite"]["expires_at"] is not None
+    assert view_body["invite"]["revoked_at"] is None
+    assert view_body["restaurant"]["name"] == "Collab Kitchen"
+    assert view_body["participants"] == [
+        {
+            "user_id": host_id,
+            "role": "host",
+            "label": "Host",
+            "joined_at": view_body["participants"][0]["joined_at"],
+        }
+    ]
+
+    await set_restaurant_closed(postgres_url, rid)
+    closed = await app_client.post(
+        "/api/group-orders",
+        json={"restaurant_id": rid, "city": "Bengaluru"},
+        headers=_auth(host_token),
+    )
+    assert closed.status_code == 403
+    assert closed.json()["error"]["code"] == "RESTAURANT_CLOSED"
+    assert dish_id
+
+
+async def test_invite_rotation_revocation_and_expiry(
+    app_client: AsyncClient, postgres_url: str
+) -> None:
+    host_id, host_token = await _signup_with_token(app_client, diet="veg")
+    user2_id, user2_token = await _signup_with_token(app_client, diet="veg")
+    user3_id, user3_token = await _signup_with_token(app_client, diet="veg")
+    created = await _create_group(app_client, host_token)
+    group_id = str(created["group_order_id"])
+    original_token = created["token"]
+
+    await _join_group(app_client, user2_token, original_token)
+    invalid = await app_client.post(
+        "/api/group-orders/join", json={"token": "not-a-real-token"}, headers=_auth(user3_token)
+    )
+    assert invalid.status_code == 404
+    assert invalid.json()["error"]["code"] == "INVITATION_INVALID"
+
+    rotated = await app_client.post(
+        f"/api/group-orders/{group_id}/invite", headers=_auth(host_token)
+    )
+    assert rotated.status_code == 200, rotated.text
+    new_token = rotated.json()["token"]
+    assert new_token != original_token
+    assert rotated.json()["url"].endswith(f"/group-order/join/{new_token}")
+
+    stale = await app_client.post(
+        "/api/group-orders/join", json={"token": original_token}, headers=_auth(user3_token)
+    )
+    assert stale.status_code == 404
+    assert stale.json()["error"]["code"] == "INVITATION_INVALID"
+
+    guest_rotate = await app_client.post(
+        f"/api/group-orders/{group_id}/invite", headers=_auth(user2_token)
+    )
+    assert guest_rotate.status_code == 403
+    guest_revoke = await app_client.delete(
+        f"/api/group-orders/{group_id}/invite", headers=_auth(user2_token)
+    )
+    assert guest_revoke.status_code == 403
+
+    revoked = await app_client.delete(
+        f"/api/group-orders/{group_id}/invite", headers=_auth(host_token)
+    )
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["revoked"] is True
+    join_revoked = await app_client.post(
+        "/api/group-orders/join", json={"token": new_token}, headers=_auth(user3_token)
+    )
+    assert join_revoked.status_code == 410
+    assert join_revoked.json()["error"]["code"] == "INVITATION_REVOKED"
+
+    fresh = await app_client.post(
+        f"/api/group-orders/{group_id}/invite", headers=_auth(host_token)
+    )
+    assert fresh.status_code == 200, fresh.text
+    fresh_token = fresh.json()["token"]
+    await execute_update(
+        postgres_url,
+        update(GroupOrder)
+        .where(GroupOrder.id == uuid.UUID(group_id))
+        .values(token_expires_at=datetime.now(UTC) - timedelta(days=1)),
+    )
+    join_expired = await app_client.post(
+        "/api/group-orders/join", json={"token": fresh_token}, headers=_auth(user3_token)
+    )
+    assert join_expired.status_code == 410
+    assert join_expired.json()["error"]["code"] == "INVITATION_EXPIRED"
+
+    final = await app_client.post(
+        f"/api/group-orders/{group_id}/invite", headers=_auth(host_token)
+    )
+    assert final.status_code == 200
+    final_token = final.json()["token"]
+    await _close_group(app_client, host_token, group_id)
+    join_closed = await app_client.post(
+        "/api/group-orders/join", json={"token": final_token}, headers=_auth(user3_token)
+    )
+    assert join_closed.status_code == 400
+    assert join_closed.json()["error"]["code"] == "INVALID_INPUT"
+    assert host_id and user2_id and user3_id
+
+
+async def test_participant_attribution_and_host_removal_authorization(
+    app_client: AsyncClient, postgres_url: str
+) -> None:
+    env = await _setup_two_member_group(app_client, postgres_url, price=120)
+    host_item = await _add_item(app_client, env["host_token"], env["group_id"], env["dish_id"], 2)
+    guest_item = await _add_item(
+        app_client, env["guest_token"], env["group_id"], env["dish_id"], 1
+    )
+
+    view = await app_client.get(
+        f"/api/group-orders/{env['group_id']}", headers=_auth(env["guest_token"])
+    )
+    assert view.status_code == 200, view.text
+    group = view.json()
+    labels = [participant["label"] for participant in group["participants"]]
+    assert labels == ["Host", "Participant 2"]
+    attributed = {item["id"]: item["added_by_label"] for item in group["items"]}
+    assert attributed[host_item] == "Host"
+    assert attributed[guest_item] == "Participant 2"
+    assert group["total_inr"] == 360
+
+    guest_patch = await app_client.patch(
+        f"/api/group-orders/{env['group_id']}/items/{host_item}",
+        json={"qty": 3},
+        headers=_auth(env["guest_token"]),
+    )
+    assert guest_patch.status_code == 403
+    assert guest_patch.json()["error"]["code"] == "UNAUTHORIZED"
+    guest_remove = await app_client.delete(
+        f"/api/group-orders/{env['group_id']}/items/{host_item}",
+        headers=_auth(env["guest_token"]),
+    )
+    assert guest_remove.status_code == 403
+    guest_close = await app_client.post(
+        f"/api/group-orders/{env['group_id']}/close", headers=_auth(env["guest_token"])
+    )
+    assert guest_close.status_code == 403
+
+    _, outsider_token = await _signup_with_token(app_client, diet="veg")
+    outsider = await app_client.get(
+        f"/api/group-orders/{env['group_id']}", headers=_auth(outsider_token)
+    )
+    assert outsider.status_code == 403
+
+    host_removed = await app_client.delete(
+        f"/api/group-orders/{env['group_id']}/items/{guest_item}",
+        headers=_auth(env["host_token"]),
+    )
+    assert host_removed.status_code == 200, host_removed.text
+    after = await app_client.get(
+        f"/api/group-orders/{env['group_id']}", headers=_auth(env["host_token"])
+    )
+    assert [item["id"] for item in after.json()["items"]] == [host_item]
+    assert after.json()["total_inr"] == 240
+
+
+async def test_group_add_enforces_diet_allergen_and_unknown_allergen(
+    app_client: AsyncClient, postgres_url: str
+) -> None:
+    prefix = unique_prefix()
+    rid = f"{prefix}R1"
+    peanut_dish = f"{prefix}D1"
+    unknown_dish = f"{prefix}D2"
+    animal_dish = f"{prefix}D3"
+    await insert_rows(
+        postgres_url,
+        make_restaurant(rid, name="Safety Kitchen"),
+        make_dish(peanut_dish, rid, name="Peanut Chaat", allergens=["peanut"]),
+        make_dish(unknown_dish, rid, name="Mystery Chaat", allergens=None),
+        make_dish(
+            animal_dish,
+            rid,
+            name="Chicken Chaat",
+            kind=DishKind.nonveg,
+            allergens=[],
+            vegan_compatible=False,
+        ),
+    )
+
+    _, allergic_token = await _signup_with_token(
+        app_client, diet="veg", allergens=["peanut"]
+    )
+    allergic_group = await _create_group(app_client, allergic_token)
+    allergic_id = str(allergic_group["group_order_id"])
+    peanut = await app_client.post(
+        f"/api/group-orders/{allergic_id}/items",
+        json={"dish_id": peanut_dish, "qty": 1},
+        headers=_auth(allergic_token),
+    )
+    assert peanut.status_code == 403
+    assert peanut.json()["error"]["code"] == "ALLERGEN_CONFLICT"
+    unknown = await app_client.post(
+        f"/api/group-orders/{allergic_id}/items",
+        json={"dish_id": unknown_dish, "qty": 1},
+        headers=_auth(allergic_token),
+    )
+    assert unknown.status_code == 403
+    assert unknown.json()["error"]["code"] == "ALLERGEN_DATA_UNVERIFIED"
+
+    _, vegan_token = await _signup_with_token(app_client, diet="vegan")
+    vegan_group = await _create_group(app_client, vegan_token)
+    vegan_id = str(vegan_group["group_order_id"])
+    animal = await app_client.post(
+        f"/api/group-orders/{vegan_id}/items",
+        json={"dish_id": animal_dish, "qty": 1},
+        headers=_auth(vegan_token),
+    )
+    assert animal.status_code == 403
+    assert animal.json()["error"]["code"] == "DIET_CONFLICT"
+
+    await set_restaurant_closed(postgres_url, rid)
+    closed = await app_client.post(
+        f"/api/group-orders/{vegan_id}/items",
+        json={"dish_id": animal_dish, "qty": 1},
+        headers=_auth(vegan_token),
+    )
+    assert closed.status_code == 403
+    assert closed.json()["error"]["code"] == "RESTAURANT_CLOSED"
+
+
+async def test_cart_change_after_approval_invalidates_confirmation(
+    app_client: AsyncClient, postgres_url: str
+) -> None:
+    env = await _setup_two_member_group(app_client, postgres_url, price=100)
+    first_item = await _add_item(
+        app_client, env["host_token"], env["group_id"], env["dish_id"], 1
+    )
+    second_item = await _add_item(
+        app_client, env["host_token"], env["group_id"], env["dish_id"], 1
+    )
+    assert first_item != second_item
+    await _close_group(app_client, env["host_token"], env["group_id"])
+    preview = await _preview(app_client, env["host_token"], env["group_id"])
+    assert preview["total_inr"] == 200
+
+    # The host can still remove an unwanted item after closing.
+    removed = await app_client.delete(
+        f"/api/group-orders/{env['group_id']}/items/{second_item}",
+        headers=_auth(env["host_token"]),
+    )
+    assert removed.status_code == 200, removed.text
+
+    invalidated = await _place(
+        app_client, env["host_token"], env["group_id"], preview["confirmation_id"]
+    )
+    assert invalidated.status_code in {404, 409}
+    assert invalidated.json()["error"]["code"] in {
+        "CONFIRMATION_NOT_FOUND",
+        "CONFIRMATION_CART_CHANGED",
+    }
+    orders = await _fetch_values(
+        postgres_url,
+        select(func.count())
+        .select_from(Order)
+        .where(Order.group_order_id == uuid.UUID(env["group_id"])),
+    )
+    assert orders == [0]
+
+    fresh = await _preview(app_client, env["host_token"], env["group_id"])
+    assert fresh["confirmation_id"] != preview["confirmation_id"]
+    assert fresh["total_inr"] == 100
+    placed = await _place(
+        app_client, env["host_token"], env["group_id"], fresh["confirmation_id"]
+    )
+    assert placed.status_code == 200, placed.text
+    assert placed.json()["total_inr"] == 100
+    assert len(placed.json()["items"]) == 1
+
+
+async def test_concurrent_group_cart_updates_do_not_overwrite(
+    app_client: AsyncClient, postgres_url: str
+) -> None:
+    env = await _setup_two_member_group(app_client, postgres_url, price=100)
+    tokens = [env["host_token"], env["guest_token"], env["host_token"], env["guest_token"]]
+    item_ids = await asyncio.gather(
+        *[
+            _add_item(app_client, token, env["group_id"], env["dish_id"], 1)
+            for token in tokens
+        ]
+    )
+    assert len(set(item_ids)) == 4
+    group = await app_client.get(
+        f"/api/group-orders/{env['group_id']}", headers=_auth(env["host_token"])
+    )
+    assert group.status_code == 200
+    assert len(group.json()["items"]) == 4
+    assert group.json()["total_inr"] == 400
+
+    guest_item = item_ids[1]
+    first, second = await asyncio.gather(
+        app_client.patch(
+            f"/api/group-orders/{env['group_id']}/items/{guest_item}",
+            json={"qty": 4},
+            headers=_auth(env["guest_token"]),
+        ),
+        app_client.patch(
+            f"/api/group-orders/{env['group_id']}/items/{guest_item}",
+            json={"qty": 5},
+            headers=_auth(env["guest_token"]),
+        ),
+    )
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    updated = await app_client.get(
+        f"/api/group-orders/{env['group_id']}", headers=_auth(env["host_token"])
+    )
+    items = {item["id"]: item for item in updated.json()["items"]}
+    assert len(items) == 4
+    assert items[guest_item]["qty"] in {4, 5}
+
+
+async def test_group_tracking_visible_to_participant_after_placement(
+    app_client: AsyncClient, postgres_url: str
+) -> None:
+    env = await _setup_two_member_group(app_client, postgres_url, price=150)
+    await _add_item(app_client, env["host_token"], env["group_id"], env["dish_id"], 2)
+    await _close_group(app_client, env["host_token"], env["group_id"])
+    preview = await _preview(app_client, env["host_token"], env["group_id"])
+    placed = await _place(
+        app_client, env["host_token"], env["group_id"], preview["confirmation_id"]
+    )
+    assert placed.status_code == 200, placed.text
+    order_id = placed.json()["id"]
+
+    view = await app_client.get(
+        f"/api/group-orders/{env['group_id']}", headers=_auth(env["guest_token"])
+    )
+    assert view.status_code == 200, view.text
+    body = view.json()
+    assert body["status"] == "placed"
+    assert body["order_id"] == order_id
+    assert body["tracking"]["order_id"] == order_id
+    assert body["tracking"]["status"]
+    assert body["tracking"]["eta_minutes_remaining"] >= 0
+    assert body["tracking"]["history"]

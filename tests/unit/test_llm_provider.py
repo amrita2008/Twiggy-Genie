@@ -249,7 +249,7 @@ async def test_tool_specs_convert_to_declaration_without_unsupported_keys() -> N
     tools = provider._convert_tools(tool_specs())
     assert len(tools) == 1
     declarations = tools[0].function_declarations
-    assert len(declarations) == 8
+    assert len(declarations) == 18
     schema = declarations[0].parameters_json_schema
     assert "additionalProperties" not in schema
 

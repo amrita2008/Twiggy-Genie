@@ -20,7 +20,11 @@ MCP_INSTRUCTIONS = (
     "Twiggy Genie orders food for the authenticated user. The tools apply the "
     "user's diet and allergens automatically. Always call preview_order, show its "
     "summary to the user, and obtain explicit approval before place_order. Never "
-    "invent or reuse a confirmation_id."
+    "invent or reuse a confirmation_id. For collaborative group orders, use the "
+    "group tools: the host creates and invites friends, every participant adds their "
+    "own items, and only the host can close, preview and place after explicit "
+    "approval. Collaborative group ordering is available through the authenticated "
+    "REST API at /api/group-orders."
 )
 
 
@@ -55,7 +59,7 @@ def create_mcp_server(
     database: Database,
     rate_limiter: SlidingWindowLimiter,
 ) -> MCPServer:
-    """Create the Phase 3 MCP server with exactly eight tools."""
+    """Create the MCP server with exactly the eight commerce tools."""
     runtime = McpRuntime(settings=settings, database=database, rate_limiter=rate_limiter)
     server = MCPServer(
         name="twiggy-genie",

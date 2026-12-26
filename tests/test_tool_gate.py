@@ -11,6 +11,7 @@ from app.agent.tool_gate import (
     ApprovalSnapshot,
     ConfirmationSnapshot,
     ToolGate,
+    evaluate_place_group_order,
     evaluate_place_order,
 )
 
@@ -413,3 +414,112 @@ def test_denied_decision_does_not_acknowledge_high_value() -> None:
 
     denied = ToolGateDecision(False, "PLACE_ORDER_REQUIRES_APPROVAL")
     assert denied.acknowledge_high_value is False
+
+
+def _group_conf(
+    *,
+    user_id: uuid.UUID,
+    confirmation_id: uuid.UUID,
+    group_id: uuid.UUID,
+    now: datetime,
+    total_inr: int = 300,
+    budget_inr: int | None = None,
+    budget_enforced: bool = False,
+    requires_high_value_ack: bool = False,
+) -> ConfirmationSnapshot:
+    return ConfirmationSnapshot(
+        id=confirmation_id,
+        user_id=user_id,
+        used_at=None,
+        expires_at=now + timedelta(minutes=5),
+        requires_high_value_ack=requires_high_value_ack,
+        total_inr=total_inr,
+        budget_inr=budget_inr,
+        budget_enforced=budget_enforced,
+        kind="group",
+        group_order_id=group_id,
+    )
+
+
+def test_group_order_with_matching_budget_allowed() -> None:
+    now = datetime.now(UTC)
+    user_id, session_id, confirmation_id = _ids()
+    group_id = uuid.uuid4()
+    decision = evaluate_place_group_order(
+        requested_group_id=group_id,
+        requested_confirmation_id=confirmation_id,
+        user_id=user_id,
+        session_id=session_id,
+        approval=_snap(
+            user_id=user_id,
+            session_id=session_id,
+            confirmation_id=confirmation_id,
+            now=now,
+        ),
+        other_approval_exists=False,
+        confirmation=_group_conf(
+            user_id=user_id,
+            confirmation_id=confirmation_id,
+            group_id=group_id,
+            now=now,
+            budget_inr=400,
+            budget_enforced=True,
+        ),
+        stated_budget_inr=400,
+        now=now,
+    )
+    assert decision.allowed is True
+
+
+def test_group_order_budget_mismatch_or_overage_blocked() -> None:
+    now = datetime.now(UTC)
+    user_id, session_id, confirmation_id = _ids()
+    group_id = uuid.uuid4()
+    approval = _snap(
+        user_id=user_id,
+        session_id=session_id,
+        confirmation_id=confirmation_id,
+        now=now,
+    )
+    mismatch = evaluate_place_group_order(
+        requested_group_id=group_id,
+        requested_confirmation_id=confirmation_id,
+        user_id=user_id,
+        session_id=session_id,
+        approval=approval,
+        other_approval_exists=False,
+        confirmation=_group_conf(
+            user_id=user_id,
+            confirmation_id=confirmation_id,
+            group_id=group_id,
+            now=now,
+            budget_inr=400,
+            budget_enforced=True,
+        ),
+        stated_budget_inr=350,
+        now=now,
+    )
+    assert mismatch.allowed is False
+    assert mismatch.reason == "BUDGET_CHANGED"
+
+    overage = evaluate_place_group_order(
+        requested_group_id=group_id,
+        requested_confirmation_id=confirmation_id,
+        user_id=user_id,
+        session_id=session_id,
+        approval=approval,
+        other_approval_exists=False,
+        confirmation=_group_conf(
+            user_id=user_id,
+            confirmation_id=confirmation_id,
+            group_id=group_id,
+            now=now,
+            total_inr=500,
+            budget_inr=400,
+            budget_enforced=True,
+        ),
+        stated_budget_inr=400,
+        now=now,
+    )
+    assert overage.allowed is False
+    assert overage.reason == "BUDGET_EXCEEDED"

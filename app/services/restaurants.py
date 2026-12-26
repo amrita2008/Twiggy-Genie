@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Dish, Profile, Restaurant
+from app.domain.cities import city_centroid
 from app.domain.enums import DishKind
 from app.rules.allergen import allergen_allowed, allergen_info
 from app.rules.diet import diet_allows_kind
@@ -77,6 +78,7 @@ async def search_restaurants(
     include_closed: bool = False,
     limit: int = 10,
     offset: int = 0,
+    city: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Search restaurants with automatic profile diet and allergen filtering."""
@@ -89,7 +91,12 @@ async def search_restaurants(
 
     query_text = query.strip().casefold() if query else ""
     cuisine_filter = cuisine.strip().casefold() if cuisine else ""
-    city_filter = profile.city.strip().casefold()
+    if city is not None:
+        if city_centroid(city) is None:
+            raise errors.invalid_input("Unsupported city")
+        city_filter = city.strip().casefold()
+    else:
+        city_filter = profile.city.strip().casefold()
 
     restaurants = (
         await session.scalars(

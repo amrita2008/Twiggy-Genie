@@ -226,6 +226,9 @@ transport. It exposes exactly eight tools:
 7. `track_order`
 8. `cancel_order`
 
+Collaborative group ordering is exposed through the authenticated REST API at
+`/api/group-orders` and its SSE stream, not as extra MCP tools.
+
 ### Authentication
 
 Every MCP request requires `Authorization: Bearer <token>`. Tokens are issued
@@ -313,8 +316,10 @@ The request body is `{"message": "...", "client_message_id": "optional-id"}`.
    PostgreSQL and applies the conservative approval transition for the current
    message (explicit approval or explicit high-value acknowledgement only).
 2. The orchestrator calls the configured LLM provider with the versioned
-   system prompt, trusted profile context and the eight tool declarations from
-   `app/agent/tools.py`. Tool calls are validated against fixed JSON schemas.
+   system prompt, trusted profile context and the 18 tool declarations from
+   `app/agent/tools.py` (8 MCP commerce tools plus 10 Genie group-order actions
+   backed by the authenticated REST API). Tool calls are validated against
+   fixed JSON schemas.
 3. Every tool call passes the deterministic Tool Gate in
    `app/agent/tool_gate.py`.
 4. Allowed calls use `McpToolClient` over the real authenticated Streamable
@@ -521,7 +526,7 @@ token via `POST /api/tokens/mcp`.
 
 1. Open MCP Inspector and connect to `https://<DOMAIN>/mcp`.
 2. Set `Authorization: Bearer <token>`.
-3. Run `tools/list` (expect exactly 8 tools) and call `search_restaurants`.
+3. Run `tools/list` (expect 8 tools) and call `search_restaurants`.
 
 ### Claude Desktop configuration
 
@@ -538,10 +543,13 @@ token via `POST /api/tokens/mcp`.
 }
 ```
 
-### Eight MCP tools
+### MCP tools
 
 1. `search_restaurants` 2. `get_menu` 3. `add_to_cart` 4. `view_cart`
 5. `preview_order` 6. `place_order` 7. `track_order` 8. `cancel_order`
+
+Genie's 10 group-order actions are not MCP tools; they call the authenticated
+`/api/group-orders` REST endpoints with the user's bearer token.
 
 ### Guardrails summary
 
@@ -610,27 +618,43 @@ external infrastructure is required.
 
 ## Group ordering
 
-Group ordering allows multiple users to contribute to a shared cart through an
-invitation link.
+Group ordering allows multiple authenticated users to contribute to one shared
+cart through a secure, expiring invitation link and place one combined order.
 
 - Backend: `app/services/group_orders.py`, `app/api/group_orders.py`
-- Migration: `app/db/migrations/versions/20261224_2200-phase9b_group_order.py`
-- Frontend: `web/src/pages/GroupOrderPage.tsx`
-- Roles: HOST (creator) and PARTICIPANT (joined via token)
-- Invitation tokens: `secrets.token_urlsafe(32)` (256-bit entropy, expiring)
-- SSE stream: `GET /api/group-orders/{id}/stream` for real-time updates
-- Host controls: close group and preview group totals (budget check)
-- Participants: add/remove own items, view group cart
-- All items pass diet, allergen, and availability checks
-- Only the host can close and preview the group
-- Group SSE: `GET /api/group-orders/{id}/stream` polls the database every 500 ms
-  and forwards `group_update` events when the serialized state changes (status,
-  items, total). The frontend subscribes with `EventSource` and ignores duplicate
-  payloads.
-- **Not implemented yet:** group final placement is not exposed through the REST
-  API. `place_group_order` exists in the service layer but does not create an
-  order or validate a confirmation. Host finalization must be completed in a
-  follow-up before this feature is release-ready.
+- Migrations: `20261224_2200-phase9b_group_order.py` and
+  `20261226_1200-phase13_group_collab.py` (restaurant binding, invite expiry and
+  revocation)
+- Frontend: `web/src/pages/GroupOrderPage.tsx`, join route
+  `/group-order/join/{token}`
+- Roles: HOST (creator) and PARTICIPANT (joined via token), with server-side
+  labels (`Host`, `Participant 2`, …) and attribution on every item
+- Create a group from the UI or Genie with a selected restaurant and city; the
+  invitation token is `secrets.token_urlsafe(32)` and is distinct from database
+  IDs
+- Invitations expire after `GROUP_INVITE_TTL_HOURS` (default 168 hours) and the
+  host can rotate or revoke the link; unauthenticated join links return to the
+  same group after login or signup
+- Participants browse the bound restaurant menu, add quantities, and update or
+  remove only their own items; the host can remove any item while the group is
+  active or closed
+- Host controls: close the group, preview the validated combined order, and
+  place exactly one combined order after explicit confirmation; participants
+  cannot finalize placement
+- Safety: server-side diet, allergen (including unknown-allergen), open-hours,
+  quantity, restaurant-match and budget checks; server-recalculated totals;
+  single-use confirmation hash bound to the exact group cart; high-value
+  acknowledgement; idempotent placement; any cart change invalidates pending
+  confirmations; attribution is preserved on order items
+- Tracking: `GET /api/group-orders/{id}` returns combined order tracking status,
+  ETA and history for active participants; the host can also view the order
+  detail
+- Real-time updates: `GET /api/group-orders/{id}/stream` polls the database
+  every 500 ms and emits `group_update` events when serialized group state
+  changes; row locks on the group serialize concurrent cart updates
+- Genie exposes all group actions through the real authenticated group-order
+  REST endpoints while MCP stays at exactly 8 tools; approval is recorded or
+  consumed only after a successful preview or placement
 
 ## Evaluation results
 
