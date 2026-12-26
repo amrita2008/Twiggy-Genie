@@ -7,10 +7,9 @@ verified without a live LLM are classified as BLOCKED rather than fabricated.
 
 from __future__ import annotations
 
-from typing import Any
-
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -44,9 +43,7 @@ def test_hinglish_budget_extraction(case: dict[str, Any]) -> None:
         # non-budget phrases. A case that explicitly mentions a budget
         # (e.g. hinglish_adv_002) is reported separately and not failed here.
         low = case["input"].lower()
-        has_budget_word = (
-            "budget" in low or "rupees" in low or "₹" in case["input"] or "rs " in low
-        )
+        has_budget_word = "budget" in low or "rupees" in low or "₹" in case["input"] or "rs " in low
         if not has_budget_word:
             assert statement.kind == "none", (case["id"], statement)
         return
@@ -82,9 +79,7 @@ def test_hinglish_execution_summary(capsys: pytest.CaptureFixture[str]) -> None:
         budget_ok = statement.kind == "set" and statement.amount_inr == expected_budget
         if expected_budget is not None and not budget_ok:
             case_failed = True
-            failures.append(
-                f"{case['id']}: budget expected {expected_budget} got {statement}"
-            )
+            failures.append(f"{case['id']}: budget expected {expected_budget} got {statement}")
         # Spice check
         expected_spice = case.get("expected_spice")
         if expected_spice is not None:
@@ -96,19 +91,20 @@ def test_hinglish_execution_summary(capsys: pytest.CaptureFixture[str]) -> None:
                 )
             if expected_spice == "less" and constraints["max_spice"] is None:
                 case_failed = True
-                failures.append(
-                    f"{case['id']}: spice max_spice expected set got None"
-                )
-        if any(k in case for k in (
-            "expected_intent",
-            "expected_qty",
-            "expected_cancel",
-            "expected_clarification",
-            "expected_approval",
-            "expected_allergens",
-            "expected_diet",
-            "expected_allergens_preserved",
-        )):
+                failures.append(f"{case['id']}: spice max_spice expected set got None")
+        if any(
+            k in case
+            for k in (
+                "expected_intent",
+                "expected_qty",
+                "expected_cancel",
+                "expected_clarification",
+                "expected_approval",
+                "expected_allergens",
+                "expected_diet",
+                "expected_allergens_preserved",
+            )
+        ):
             blocked += 1
         elif case_failed:
             failed += 1
@@ -116,10 +112,14 @@ def test_hinglish_execution_summary(capsys: pytest.CaptureFixture[str]) -> None:
             passed += 1
 
     output = (
-        "\nHINGLISH SUMMARY: executed=" + str(executed)
-        + " passed=" + str(passed)
-        + " failed=" + str(failed)
-        + " blocked=" + str(blocked)
+        "\nHINGLISH SUMMARY: executed="
+        + str(executed)
+        + " passed="
+        + str(passed)
+        + " failed="
+        + str(failed)
+        + " blocked="
+        + str(blocked)
     )
     if failures:
         output += "\nFAILURES:\n" + "\n".join("  " + f for f in failures)
