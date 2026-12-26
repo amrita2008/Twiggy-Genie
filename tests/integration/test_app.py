@@ -270,6 +270,19 @@ def test_cross_site_cookie_flags_when_configured(
     assert "SameSite=none" in cookie
     assert "Secure" in cookie
     assert "HttpOnly" in cookie
+    assert "Path=/" in cookie
+    assert "Partitioned" in cookie
+
+    dev_settings = settings_factory(
+        app_env="dev",
+        database_url="postgresql+asyncpg://twiggy:local@localhost:5432/twiggy",
+        cookie_samesite="lax",
+    )
+    dev_response = Response()
+    set_session_cookie(dev_response, "session-token-value", dev_settings)
+    dev_cookie = dev_response.headers["set-cookie"]
+    assert "Partitioned" not in dev_cookie
+    assert "Secure" not in dev_cookie
 
 
 async def test_lifespan_disposes_database(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:

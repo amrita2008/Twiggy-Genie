@@ -25,6 +25,22 @@ from app.services import profiles as profile_service
 router = APIRouter(tags=["auth"])
 
 
+def _use_partitioned_cookie(settings: Settings) -> bool:
+    # Cross-site deployments (Vercel frontend, Render API) need a cookie that
+    # browsers accept when third-party cookies are blocked (for example Chrome
+    # Incognito). Partitioned cookies (CHIPS) stay HttpOnly and Secure.
+    return settings.is_prod and settings.cookie_samesite == "none"
+
+
+def _append_partitioned(response: Response) -> None:
+    # Starlette rejects its partitioned flag below Python 3.14. Add the CHIPS
+    # attribute to the Set-Cookie header directly; Secure and SameSite=None are
+    # already present in production.
+    for index, (name, value) in enumerate(response.raw_headers):
+        if name == b"set-cookie" and b"partitioned" not in value.lower():
+            response.raw_headers[index] = (name, value + b"; Partitioned")
+
+
 def set_session_cookie(response: Response, token: str, settings: Settings) -> None:
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
@@ -35,6 +51,8 @@ def set_session_cookie(response: Response, token: str, settings: Settings) -> No
         samesite=settings.cookie_samesite,
         path="/",
     )
+    if _use_partitioned_cookie(settings):
+        _append_partitioned(response)
 
 
 @router.post(
@@ -106,4 +124,6 @@ async def logout(
         secure=settings.is_prod,
         samesite=settings.cookie_samesite,
     )
+    if _use_partitioned_cookie(settings):
+        _append_partitioned(response)
     return StatusResponse(status="ok")
