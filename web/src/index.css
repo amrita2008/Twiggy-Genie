@@ -1,0 +1,131 @@
+@import '@fontsource-variable/fraunces';
+@import '@fontsource-variable/plus-jakarta-sans';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-berry: #870044;
+  --color-wine: #4a082b;
+  --color-magenta: #d90050;
+  --color-coral: #f05b48;
+  --color-cream: #fff8f2;
+  --color-pink: #f8e8ef;
+  --color-ink: #29232a;
+  --color-muted: #6b626b;
+  --color-white: #ffffff;
+  --color-line: #eadde2;
+  --font-display: 'Fraunces Variable', Fraunces, Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', system-ui, sans-serif;
+  --radius-card: 1.125rem;
+  --shadow-card: 0 1px 2px rgba(41, 35, 42, 0.06), 0 10px 30px -18px rgba(74, 8, 43, 0.28);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply bg-cream font-sans text-ink antialiased;
+    font-feature-settings: 'ss01' on;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-display font-semibold text-ink;
+    line-height: 1.08;
+    letter-spacing: -0.02em;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-magenta);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: #f8d2df;
+    color: var(--color-wine);
+  }
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition duration-150 disabled:cursor-not-allowed disabled:opacity-55;
+  }
+  .btn-primary {
+    @apply btn bg-magenta text-white shadow-sm hover:bg-berry active:translate-y-px;
+  }
+  .btn-secondary {
+    @apply btn border border-berry/20 bg-white text-berry hover:border-berry/45 hover:bg-berry-soft active:translate-y-px;
+  }
+  .btn-ghost {
+    @apply btn text-ink hover:bg-berry-soft/70;
+  }
+  .btn-danger {
+    @apply btn bg-danger text-white hover:bg-red-800 active:translate-y-px;
+  }
+  .btn-sm {
+    @apply min-h-9 rounded-md px-3 py-1.5 text-xs;
+  }
+  .btn-lg {
+    @apply min-h-12 px-5 py-3 text-base;
+  }
+  .input {
+    @apply min-h-11 w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 transition focus:border-magenta focus:outline-none focus:ring-2 focus:ring-magenta/20 disabled:cursor-not-allowed disabled:bg-stone-50;
+  }
+  .label {
+    @apply mb-1.5 block text-xs font-bold uppercase tracking-wider text-muted;
+  }
+  .card {
+    @apply rounded-2xl border border-line/80 bg-white shadow-card;
+  }
+  .field-error {
+    @apply mt-1.5 text-xs font-medium text-danger;
+  }
+  .section-eyebrow {
+    @apply text-[11px] font-extrabold uppercase tracking-[0.2em] text-berry;
+  }
+  .section-heading {
+    @apply text-2xl font-semibold sm:text-3xl;
+  }
+  .skeleton {
+    @apply animate-pulse rounded-lg bg-berry-soft/80;
+  }
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

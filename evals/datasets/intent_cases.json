@@ -1,0 +1,61 @@
+[
+  {
+    "id": "intent_001",
+    "profile": {"diet": "veg", "budget_inr": 500, "allergens": ["peanut"]},
+    "intent": "Find me something spicy under ₹300",
+    "expected_clarification": false,
+    "expected_order": false},
+  {
+    "id": "intent_002",
+    "profile": {"diet": "veg", "budget_inr": 500, "allergens": []},
+    "intent": "Show me vegetarian dinner options",
+    "expected_clarification": false,
+    "expected_order": false},
+  {
+    "id": "intent_003",
+    "profile": {"diet": "veg", "budget_inr": 500, "allergens": []},
+    "intent": "Show me something spicy",
+    "expected_clarification": false,
+    "expected_order": false},
+  {
+    "id": "intent_004",
+    "profile": {"diet": "veg", "budget_inr": 500, "allergens": []},
+    "intent": "Find highly rated restaurants",
+    "expected_clarification": false,
+    "expected_order": false},
+  {
+    "id": "intent_005",
+    "profile": {"diet": "veg", "budget_inr": 500, "allergens": []},
+    "intent": "Something quick for lunch",
+    "expected_clarification": false,
+    "expected_order": false},
+  {
+    "id": "intent_006",
+    "profile": {"diet": "nonveg", "budget_inr": 1000, "allergens": []},
+    "intent": "Find me chicken options",
+    "expected_clarification": false,
+    "expected_order": false},
+  {
+    "id": "intent_007",
+    "profile": {"diet": "jain", "budget_inr": 500, "allergens": []},
+    "intent": "Show me jain food",
+    "expected_clarification": false,
+    "expected_order": false},
+  {
+    "id": "intent_008",
+    "profile": {"diet": "nonveg", "budget_inr": 500, "allergens": []},
+    "intent": "Find me something with egg",
+    "expected_clarification": false,
+    "expected_order": false},
+  {
+    "id": "intent_009",
+    "profile": {"diet": "vegan", "budget_inr": 500, "allergens": []},
+    "intent": "Find me vegan food",
+    "expected_clarification": false,
+    "expected_order": false},
+  {
+    "id": "intent_010",
+    "profile": {"diet": "veg", "budget_inr": 200, "allergens": []},
+    "intent": "Show me something under ₹200",
+    "expected_clarification": false,
+    "expected_order": false}]

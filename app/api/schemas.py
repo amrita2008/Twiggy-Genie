@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -89,3 +90,28 @@ class McpTokenResponse(BaseModel):
 
 class StatusResponse(BaseModel):
     status: str
+
+
+class PreferencesResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    top_dishes: list[dict[str, Any]] = Field(description="Frequently ordered dishes with counts.")
+    top_restaurants: list[dict[str, Any]] = Field(
+        description="Frequently ordered restaurants with counts."
+    )
+
+    total_orders: int = Field(description="Number of eligible orders in the aggregation window.")
+
+
+class SuggestionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    period: str = Field(
+        description="Time-of-day period: breakfast/lunch/evening_snack/dinner/late_night"
+    )
+    period_label: str = Field(description="Display label for the period.")
+    weather_category: str = Field(description="Weather category: rain/hot/cold/clear")
+    weather_description: str | None = Field(default=None, description="Weather description.")
+    weather_suggestion: str = Field(description="Suggested food type for the weather.")
+    suggestions: list[dict[str, Any]] = Field(description="Suggested dishes from the catalogue.")
+    note: str = Field(description="Informational note for the assistant/user.")

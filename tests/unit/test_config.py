@@ -44,6 +44,9 @@ def test_minimal_dev_settings_defaults(settings: Settings) -> None:
     assert settings.confirmation_ttl_min == 5
     assert settings.max_agent_steps == 8
     assert settings.db_connect_timeout_seconds == 5.0
+    assert settings.gemini_model == "gemini-3.5-flash-lite"
+    assert settings.cors_origin_list == ()
+    assert settings.cookie_samesite == "lax"
 
 
 def test_settings_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -115,6 +118,82 @@ def test_missing_database_url_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ValidationError) as exc_info:
         _make_settings(app_env="dev")
     assert "database_url" in str(exc_info.value)
+
+
+def test_gemini_model_env_override_and_legacy_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    default = _make_settings(app_env="dev", database_url=VALID_URL)
+    assert default.gemini_model == "gemini-3.5-flash-lite"
+
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-test-override")
+    overridden = _make_settings(app_env="dev", database_url=VALID_URL)
+    assert overridden.gemini_model == "gemini-test-override"
+
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    monkeypatch.setenv("LLM_MODEL", "gemini-legacy-value")
+    legacy = _make_settings(app_env="dev", database_url=VALID_URL)
+    assert legacy.gemini_model == "gemini-legacy-value"
+
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-preferred")
+    preferred = _make_settings(app_env="dev", database_url=VALID_URL)
+    assert preferred.gemini_model == "gemini-preferred"
+
+
+def test_neon_database_url_is_normalized_for_asyncpg(
+    settings_factory: Callable[..., Settings],
+) -> None:
+    settings = settings_factory(
+        database_url=(
+            "postgresql+asyncpg://twiggy:test-password@ep-demo.neon.tech/neondb"
+            "?sslmode=require&channel_binding=require"
+        )
+    )
+    normalized = settings.sqlalchemy_database_url
+    assert "ssl=require" in normalized
+    assert "sslmode" not in normalized
+    assert "channel_binding" not in normalized
+    assert "test-password" in normalized
+    assert "test-password" not in repr(settings)
+
+
+def test_cors_origins_are_normalized_and_validated(
+    settings_factory: Callable[..., Settings],
+) -> None:
+    settings = settings_factory(
+        cors_origins="https://App.Example.com/, https://app.example.com, https://other.example.com"
+    )
+    assert settings.cors_origin_list == ("https://app.example.com", "https://other.example.com")
+    for bad in (
+        "*",
+        "https://user:pass@app.example.com",
+        "https://app.example.com/path",
+        "app.example.com",
+        "ftp://app.example.com",
+    ):
+        with pytest.raises(ValidationError):
+            settings_factory(cors_origins=bad)
+
+
+def test_production_cors_and_cookie_constraints(
+    settings_factory: Callable[..., Settings],
+) -> None:
+    with pytest.raises(ValidationError):
+        settings_factory(cookie_samesite="none")
+    with pytest.raises(ValidationError):
+        settings_factory(
+            **PROD_BASE,
+            cors_origins="http://app.example.com",
+        )
+    settings = settings_factory(
+        **PROD_BASE,
+        cors_origins="https://app.example.com",
+        cookie_samesite="none",
+    )
+    assert settings.cors_origin_list == ("https://app.example.com",)
+    assert settings.cookie_samesite == "none"
 
 
 def test_invalid_app_env_fails(settings_factory: Callable[..., Settings]) -> None:
@@ -253,7 +332,8 @@ def test_domain_is_normalized(settings_factory: Callable[..., Settings]) -> None
         {"db_connect_timeout_seconds": 0},
         {"db_connect_timeout_seconds": 61},
         {"log_level": "LOUD"},
-        {"llm_model": "   "},
+        {"gemini_model": "   "},
+        {"gemini_model": "gemini-2.5-flash"},
         {"n8n_webhook_url": "ftp://example.com/hook"},
         {"eval_token_enabled": "not-a-boolean"},
     ],

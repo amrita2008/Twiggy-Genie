@@ -10,6 +10,7 @@ dependencies = [
     "asyncpg>=0.29",
     "email-validator>=2.1",
     "fastapi>=0.115",
+    "google-genai>=3.0,<4",
     "mcp>=2.4,<3",
     "pydantic>=2.8",
     "pydantic-settings>=2.4",
@@ -25,8 +26,10 @@ dev = [
     "pip-audit>=2.7",
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.6",
     "testcontainers[postgres]>=4.8",
+    "hypothesis>=6.0",
 ]
 
 [tool.uv]

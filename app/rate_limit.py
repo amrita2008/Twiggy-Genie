@@ -1,7 +1,12 @@
-"""Small in-memory per-IP rate limiter for authentication endpoints."""
+"""In-memory rate limiting for authentication endpoints and MCP tool calls.
+
+These limiters are per process. If the application runs several workers or
+replicas, a shared backend such as Redis is required for global limits.
+"""
 
 from __future__ import annotations
 
+import math
 import time
 from collections import defaultdict, deque
 
@@ -10,6 +15,41 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import Settings
 from app.errors import error_response
+
+
+class SlidingWindowLimiter:
+    """Per-key sliding-window limiter shared by all sessions in this process."""
+
+    def __init__(self, window_seconds: float = 60.0) -> None:
+        self._window_seconds = window_seconds
+        self._buckets: dict[str, deque[float]] = defaultdict(deque)
+
+    def allow(
+        self,
+        key: str,
+        *,
+        limit: int,
+        now: float | None = None,
+    ) -> tuple[bool, int]:
+        """Record one call and return ``(allowed, retry_after_seconds)``."""
+        current = time.monotonic() if now is None else now
+        bucket = self._buckets[key]
+        cutoff = current - self._window_seconds
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if len(bucket) >= limit:
+            retry_after = max(1, math.ceil(bucket[0] + self._window_seconds - current))
+            return False, retry_after
+        bucket.append(current)
+        return True, 0
+
+    def reset(self, key: str | None = None) -> None:
+        """Clear one key or the whole limiter (used on reset and in tests)."""
+        if key is None:
+            self._buckets.clear()
+        else:
+            self._buckets.pop(key, None)
+
 
 _PATH_LIMITS: dict[tuple[str, str], str] = {
     ("POST", "/api/auth/signup"): "rate_limit_login_per_min",
@@ -47,10 +87,15 @@ class RateLimitMiddleware:
         while bucket and now - bucket[0] >= 60.0:
             bucket.popleft()
         if len(bucket) >= limit:
+            retry_after = max(1, math.ceil(bucket[0] + 60.0 - now))
             response = JSONResponse(
                 status_code=429,
-                content=error_response("RATE_LIMITED", "Too many requests"),
-                headers={"Retry-After": "60"},
+                content=error_response(
+                    "RATE_LIMITED",
+                    "Too many requests",
+                    {"retry_after_seconds": retry_after},
+                ),
+                headers={"Retry-After": str(retry_after)},
             )
             await response(scope, receive, send)
             return

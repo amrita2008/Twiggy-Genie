@@ -7,7 +7,7 @@ SHELL := /bin/sh
 UV ?= uv
 COMPOSE := docker compose --env-file .env --project-directory . -f deploy/docker-compose.yml
 
-.PHONY: help up down logs migrate seed test lint format typecheck audit check
+.PHONY: help up down logs migrate seed test lint format typecheck audit check backup smoke
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -37,6 +37,18 @@ test: ## Run the pytest suite
 lint: ## Run ruff lint checks
 	$(UV) run --frozen ruff check .
 
+evals: ## Run all evaluation layers (A deterministic; live B/C when configured)
+	$(UV) run --frozen python -m evals.run_evals --layer all --verbose
+
+evals-layer-a: ## Run Layer A deterministic tests only
+	$(UV) run --frozen python -m evals.run_evals --layer A --verbose
+
+evals-layer-b: ## Run Layer B AI evaluation (requires GEMINI_API_KEY)
+	$(UV) run --frozen python -m evals.run_evals --layer B --verbose
+
+evals-layer-c: ## Run Layer C adversarial evaluation
+	$(UV) run --frozen python -m evals.run_evals --layer C --verbose
+
 format: ## Format code and apply safe lint fixes with ruff
 	$(UV) run --frozen ruff format .
 	$(UV) run --frozen ruff check --fix .
@@ -48,3 +60,11 @@ audit: ## Audit Python dependencies with pip-audit
 	$(UV) run --frozen pip-audit
 
 check: lint typecheck test ## Run lint, typecheck and tests in sequence
+
+backup: .env ## Create a timestamped database backup
+	./deploy/backup.sh
+
+smoke: .env ## Run the production smoke test (set BASE_URL and SMOKE_TOKEN)
+	BASE_URL=$${BASE_URL:-http://127.0.0.1} ./deploy/smoke.sh
+
+evals-all: evals ## Alias for the full evaluation run

@@ -32,7 +32,7 @@ def set_session_cookie(response: Response, token: str, settings: Settings) -> No
         max_age=settings.session_ttl_hours * 3600,
         httponly=True,
         secure=settings.is_prod,
-        samesite="lax",
+        samesite=settings.cookie_samesite,
         path="/",
     )
 
@@ -96,7 +96,14 @@ async def logout(
     response: Response,
     session: DbSession,
     auth: CurrentAuth,
+    settings: AppSettings,
 ) -> StatusResponse:
     await auth_service.logout(session, auth)
-    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    response.delete_cookie(
+        SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        secure=settings.is_prod,
+        samesite=settings.cookie_samesite,
+    )
     return StatusResponse(status="ok")

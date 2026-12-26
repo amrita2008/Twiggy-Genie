@@ -21,6 +21,12 @@ dist/
 htmlcov/
 .coverage-report/
 
+# Frontend
+node_modules/
+web/build/
+web/coverage/
+web/.vite/
+
 # Editors and OS
 .idea/
 .vscode/
@@ -33,3 +39,10 @@ Thumbs.db
 # Local artifacts and downloaded archives
 *.log
 *.zip
+
+# Evaluation results (generated)
+evals/results/
+
+# Playwright generated output
+web/playwright-report/
+web/test-results/

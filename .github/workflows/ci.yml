@@ -48,6 +48,9 @@ jobs:
       - name: Dependency audit (pip-audit)
         run: uv run --frozen pip-audit
 
+      - name: Layer A deterministic evaluation
+        run: uv run --frozen python -m evals.run_evals --layer A --verbose
+
   secret-scan:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest

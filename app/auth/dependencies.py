@@ -48,6 +48,28 @@ def _extract_token(request: Request) -> tuple[str | None, bool]:
     return None, False
 
 
+def extract_request_token(request: Request) -> str:
+    """Return the raw bearer or session-cookie token for internal MCP calls."""
+    token, _from_cookie = _extract_token(request)
+    if token is None:
+        raise unauthenticated_error()
+    return token
+
+
+async def resolve_token(session: AsyncSession, token: str) -> AuthContext:
+    """Validate an opaque bearer token and return its authenticated identity.
+
+    Shared by REST bearer authentication and the MCP HTTP boundary. Missing,
+    unknown, revoked and expired tokens all produce the same 401 error.
+    """
+    row = await session.scalar(select(ApiToken).where(ApiToken.token_hash == hash_token(token)))
+    if row is None:
+        raise unauthenticated_error()
+    if row.revoked_at is not None or row.expires_at <= datetime.now(UTC):
+        raise unauthenticated_error()
+    return AuthContext(user_id=row.user_id, token_id=row.id, kind=row.kind)
+
+
 async def get_current_auth(
     request: Request,
     session: Annotated[AsyncSession, Depends(get_db_session)],
@@ -56,14 +78,29 @@ async def get_current_auth(
     if token is None:
         raise unauthenticated_error()
 
-    row = await session.scalar(select(ApiToken).where(ApiToken.token_hash == hash_token(token)))
-    if row is None:
+    auth = await resolve_token(session, token)
+    if from_cookie and auth.kind != "session":
         raise unauthenticated_error()
-    if row.revoked_at is not None or row.expires_at <= datetime.now(UTC):
-        raise unauthenticated_error()
-    if from_cookie and row.kind != "session":
-        raise unauthenticated_error()
-    return AuthContext(user_id=row.user_id, token_id=row.id, kind=row.kind)
+
+    # Per-user REST limit. The key is the authenticated user id resolved from
+    # the token, never a client-supplied value. Health endpoints do not use
+    # this dependency, so they are not counted. The dependency is cached by
+    # FastAPI per request, so one request consumes one slot.
+    limiter = getattr(request.app.state, "rest_rate_limiter", None)
+    settings = getattr(request.app.state, "settings", None)
+    if limiter is not None and settings is not None:
+        allowed, retry_after = limiter.allow(
+            str(auth.user_id), limit=settings.rate_limit_rest_per_min
+        )
+        if not allowed:
+            raise AppError(
+                "RATE_LIMITED",
+                "Too many requests",
+                status_code=429,
+                details={"retry_after_seconds": retry_after},
+                headers={"Retry-After": str(retry_after)},
+            )
+    return auth
 
 
 CurrentAuth = Annotated[AuthContext, Depends(get_current_auth)]

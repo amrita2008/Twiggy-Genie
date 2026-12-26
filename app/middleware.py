@@ -73,18 +73,23 @@ class RequestContextMiddleware:
 def _origin_allowed(origin: str, settings: Settings) -> bool:
     try:
         parsed = urlsplit(origin)
+        port = parsed.port
     except ValueError:
         return False
     host = (parsed.hostname or "").lower()
-    if not parsed.scheme or not parsed.netloc:
+    scheme = parsed.scheme.lower()
+    if not scheme or not parsed.netloc:
         return False
+    normalized = f"{scheme}://{host}" + (f":{port}" if port is not None else "")
+    if normalized in settings.cors_origin_list:
+        return True
     if settings.domain is not None and host == settings.domain:
-        if parsed.scheme == "https":
+        if scheme == "https":
             return True
-        if not settings.is_prod and parsed.scheme == "http":
+        if not settings.is_prod and scheme == "http":
             return True
     if not settings.is_prod:
-        return parsed.scheme in {"http", "https"} and host in _ALLOWED_DEV_ORIGINS
+        return scheme in {"http", "https"} and host in _ALLOWED_DEV_ORIGINS
     return False
 
 
