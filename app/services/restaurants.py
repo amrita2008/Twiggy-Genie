@@ -14,7 +14,7 @@ from app.domain.enums import DishKind
 from app.rules.allergen import allergen_allowed, allergen_info
 from app.rules.diet import diet_allows_kind
 from app.rules.eta import eta_minutes, median_prep_minutes
-from app.rules.hours import is_restaurant_open
+from app.rules.hours import is_restaurant_open, next_opening_for_restaurant
 from app.services import errors
 from app.services.locations import distance_to_restaurant
 
@@ -118,7 +118,7 @@ async def search_restaurants(
 
     hidden_for_safety = 0
     hidden_unverified = 0
-    ranked: list[tuple[tuple[float, int, str], dict[str, Any]]] = []
+    matched: list[tuple[tuple[float, int, str], dict[str, Any], bool, Restaurant]] = []
 
     for restaurant in restaurants:
         if cuisine_filter and not any(
@@ -129,8 +129,6 @@ async def search_restaurants(
         if min_rating is not None and (rating is None or rating < min_rating):
             continue
         open_now = is_restaurant_open(restaurant, now=now)
-        if not include_closed and not open_now:
-            continue
 
         restaurant_dishes = dishes_by_restaurant.get(restaurant.id, [])
         distance_km = distance_to_restaurant(profile, restaurant.lat, restaurant.lng)
@@ -186,10 +184,28 @@ async def search_restaurants(
             "matching_dishes": [_dish_payload(dish) for dish in matching_dishes[:3]],
         }
         sort_key = (-(rating if rating is not None else 0.0), restaurant_eta, restaurant.id)
-        ranked.append((sort_key, result))
+        matched.append((sort_key, result, open_now, restaurant))
 
-    ranked.sort(key=lambda item: item[0])
-    results = [item[1] for item in ranked[offset : offset + limit]]
+    matched.sort(key=lambda item: item[0])
+    matching_count = len(matched)
+    open_matching_count = sum(1 for item in matched if item[2])
+    closed_matching_count = matching_count - open_matching_count
+    all_matching_closed = matching_count > 0 and open_matching_count == 0
+
+    next_openings = [
+        opening
+        for _sort_key, _result, is_open, restaurant in matched
+        if not is_open
+        and (opening := next_opening_for_restaurant(restaurant, now=now)) is not None
+    ]
+    next_opening = min(next_openings) if next_openings else None
+
+    visible = [
+        result
+        for _sort_key, result, is_open, _restaurant in matched
+        if include_closed or is_open
+    ]
+    results = visible[offset : offset + limit]
     return {
         "results": results,
         "hidden_for_safety": hidden_for_safety,
@@ -197,6 +213,14 @@ async def search_restaurants(
         "applied_profile": {
             "diet": profile.diet.value,
             "allergens": list(profile.allergens),
+        },
+        "availability": {
+            "city_restaurant_count": len(restaurants),
+            "matching_restaurant_count": matching_count,
+            "open_matching_count": open_matching_count,
+            "closed_matching_count": closed_matching_count,
+            "all_matching_closed": all_matching_closed,
+            "next_opening_at": next_opening.isoformat() if next_opening is not None else None,
         },
     }
 

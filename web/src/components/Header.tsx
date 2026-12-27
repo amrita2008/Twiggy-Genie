@@ -25,6 +25,7 @@ const NAV_LINKS = [
   { to: '/genie', label: 'Genie' },
   { to: '/orders', label: 'Orders' },
   { to: '/group-order', label: 'Group order' },
+  { to: '/settings', label: 'Settings' },
 ]
 
 function navClass({ isActive }: { isActive: boolean }) {
@@ -148,9 +149,9 @@ export function Header() {
             {authenticated ? (
               <>
                 <Link
-                  to="/profile"
+                  to="/settings"
                   className="hidden h-10 w-10 items-center justify-center rounded-full border border-berry/15 bg-berry-soft text-sm font-extrabold text-berry hover:border-berry/40 sm:flex"
-                  aria-label="Profile and preferences"
+                  aria-label="Settings and food preferences"
                   title={user?.email}
                 >
                   {user?.email ? user.email.charAt(0).toUpperCase() : <UserIcon size={17} />}
@@ -235,7 +236,7 @@ export function Header() {
             </span>
             <span aria-hidden="true">·</span>
             <span className="md:hidden">{profile.city}</span>
-            <Link to="/profile" className="ml-auto font-bold underline decoration-berry/30 underline-offset-2">
+            <Link to="/settings" className="ml-auto font-bold underline decoration-berry/30 underline-offset-2">
               Edit
             </Link>
           </div>

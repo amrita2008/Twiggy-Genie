@@ -46,11 +46,21 @@ class RestaurantResult(BaseModel):
     matching_dishes: list[DishBrief]
 
 
+class SearchAvailability(BaseModel):
+    city_restaurant_count: int
+    matching_restaurant_count: int
+    open_matching_count: int
+    closed_matching_count: int
+    all_matching_closed: bool
+    next_opening_at: datetime | None = None
+
+
 class SearchResponse(BaseModel):
     results: list[RestaurantResult]
     hidden_for_safety: int
     hidden_unverified: int
     applied_profile: AppliedProfile
+    availability: SearchAvailability
 
 
 class MenuRestaurant(BaseModel):

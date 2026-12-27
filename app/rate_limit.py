@@ -54,6 +54,8 @@ class SlidingWindowLimiter:
 _PATH_LIMITS: dict[tuple[str, str], str] = {
     ("POST", "/api/auth/signup"): "rate_limit_login_per_min",
     ("POST", "/api/auth/login"): "rate_limit_login_per_min",
+    ("POST", "/api/auth/forgot-password"): "rate_limit_password_reset_per_min",
+    ("POST", "/api/auth/reset-password"): "rate_limit_password_reset_per_min",
     ("POST", "/api/eval/token"): "rate_limit_eval_token_per_min",
 }
 

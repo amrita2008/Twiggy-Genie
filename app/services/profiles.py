@@ -35,7 +35,9 @@ async def update_profile(
         if value is None and field in _NON_NULL_FIELDS:
             raise AppError("INVALID_INPUT", f"{field} must not be null", status_code=400)
         if field == "allergens":
-            profile.allergens = normalize_allergens(value or [])
+            if value is None:
+                raise AppError("INVALID_INPUT", "allergens must be a list", status_code=400)
+            profile.allergens = normalize_allergens(value)
         elif field == "city":
             profile.city = str(value).strip()
         elif field == "address" and value is not None:

@@ -74,6 +74,26 @@ function labelFor(group: GroupOrderResponse, userId: string | null): string {
   return index >= 0 ? `Participant ${index + 2}` : 'Participant'
 }
 
+function initialsFor(label: string): string {
+  const parts = label.trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return '?'
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+}
+
+function ParticipantAvatar({ label, isHost }: { label: string; isHost: boolean }) {
+  return (
+    <span
+      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-extrabold ${
+        isHost ? 'bg-berry text-cream' : 'bg-ivory text-burgundy'
+      }`}
+      aria-hidden="true"
+    >
+      {initialsFor(label)}
+    </span>
+  )
+}
+
 export function GroupOrderPage() {
   const { profile } = useAuth()
   const navigate = useNavigate()
@@ -624,10 +644,14 @@ export function GroupOrderPage() {
     <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="section-eyebrow">Group order</p>
+          <p className="section-eyebrow">Collaborative group order</p>
           <h1 className="mt-1 text-2xl font-semibold">
             {isHost ? 'Your group order' : 'Group order'}
           </h1>
+          <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-muted">
+            <Users size={13} className="text-berry" aria-hidden="true" />
+            {group.participants.length} participant{group.participants.length === 1 ? '' : 's'} · {group.items.length} item{group.items.length === 1 ? '' : 's'} in shared cart
+          </p>
           {group.restaurant ? (
             <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
               <Store size={15} className="text-berry" aria-hidden="true" />
@@ -718,18 +742,37 @@ export function GroupOrderPage() {
               Participants ({group.participants.length})
             </h2>
             <ul className="mt-3 space-y-2">
-              {group.participants.map((participant) => (
-                <li
-                  key={participant.user_id}
-                  className="flex items-center justify-between rounded-lg border border-line bg-white px-3 py-2 text-sm"
-                >
-                  <span className="font-semibold">
-                    {participant.label ?? labelFor(group, participant.user_id)}
-                    {participant.user_id === profile?.user_id ? ' (you)' : ''}
-                  </span>
-                  <span className="text-xs text-muted">{participant.role}</span>
-                </li>
-              ))}
+              {group.participants.map((participant) => {
+                const label = participant.label ?? labelFor(group, participant.user_id)
+                const isSelf = participant.user_id === profile?.user_id
+                const isHostParticipant = participant.user_id === group.host_user_id
+                return (
+                  <li
+                    key={participant.user_id}
+                    className="flex items-center gap-3 rounded-lg border border-line bg-white px-3 py-2.5 text-sm"
+                  >
+                    <ParticipantAvatar label={label} isHost={isHostParticipant} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-semibold">
+                        {label}
+                        {isSelf ? ' (you)' : ''}
+                      </p>
+                      <p className="text-[11px] text-muted">
+                        {isHostParticipant ? 'Host' : 'Participant'}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                        isHostParticipant
+                          ? 'bg-ivory text-burgundy'
+                          : 'bg-cream text-muted'
+                      }`}
+                    >
+                      {participant.role}
+                    </span>
+                  </li>
+                )
+              })}
             </ul>
           </div>
 
@@ -750,15 +793,21 @@ export function GroupOrderPage() {
                   const isOwn = item.added_by_user_id === profile?.user_id
                   const canOwnChange = isOwn && group.status === 'active'
                   return (
-                    <li key={item.id} className="flex items-start justify-between gap-3 py-3">
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold">
-                          {label} — {item.dish_name} × {item.qty}
-                        </p>
-                        <p className="text-xs text-muted">
-                          {item.qty} × {formatInr(item.unit_price_inr)} ={' '}
-                          {formatInr(item.line_total_inr)}
-                        </p>
+                    <li key={item.id} className="flex items-start justify-between gap-3 rounded-xl border border-line bg-white p-3 py-3">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <ParticipantAvatar label={label} isHost={item.added_by_user_id === group.host_user_id} />
+                        <div className="min-w-0">
+                          <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+                            <span className="rounded-full bg-berry-soft px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-berry">
+                              {label}
+                            </span>
+                            <span>{item.dish_name}</span>
+                          </p>
+                          <p className="mt-1 text-xs text-muted">
+                            {item.qty} × {formatInr(item.unit_price_inr)} ={' '}
+                            {formatInr(item.line_total_inr)}
+                          </p>
+                        </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
                         {canOwnChange ? (

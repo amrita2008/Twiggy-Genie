@@ -25,7 +25,62 @@ export function cuisineImage(cuisine?: string | null): string {
   return '/images/thali.jpg'
 }
 
+export const DISH_IMAGE_MAP: Record<string, string> = {
+  "Aloo Paratha": "/images/aloo-paratha.jpg",
+  "Bhel Puri": "/images/bhel-puri.jpg",
+  "Butter Chicken": "/images/butter-chicken.jpg",
+  "Chettinad Chicken": "/images/chettinad-chicken.jpg",
+  "Chicken Kathi Roll": "/images/chicken-kathi-roll.jpg",
+  "Chilli Paneer": "/images/chilli-paneer.jpg",
+  "Chocolate Brownie": "/images/chocolate-brownie.jpg",
+  "Chole Bhature": "/images/chole-bhature.jpg",
+  "Crab Masala": "/images/crab-masala.jpg",
+  "Dabeli": "/images/dabeli.jpg",
+  "Dal Makhani": "/images/dal-makhani.jpg",
+  "Egg Biryani": "/images/egg-biryani.jpg",
+  "Egg Fried Rice": "/images/egg-fried-rice.jpg",
+  "Fish Fry": "/images/fish-fry.jpg",
+  "Fruit Custard": "/images/fruit-custard.jpg",
+  "Grilled Chicken Bowl": "/images/grilled-chicken-bowl.jpg",
+  "Gulab Jamun": "/images/gulab-jamun.jpg",
+  "Hyderabadi Chicken Biryani": "/images/hyderabadi-chicken-biryani.jpg",
+  "Idli Sambar": "/images/idli-sambar.jpg",
+  "Jeera Rice": "/images/jeera-rice.jpg",
+  "Kadai Paneer": "/images/kadai-paneer.jpg",
+  "Kung Pao Chicken": "/images/kung-pao-chicken.jpg",
+  "Lemon Rice": "/images/lemon-rice.jpg",
+  "Masala Dosa": "/images/masala-dosa.jpg",
+  "Medu Vada": "/images/medu-vada.jpg",
+  "Millet Khichdi": "/images/millet-khichdi.jpg",
+  "Mutton Biryani": "/images/mutton-biryani.jpg",
+  "Mysore Masala Dosa": "/images/mysore-masala-dosa.jpg",
+  "Paneer Biryani": "/images/paneer-biryani.jpg",
+  "Paneer Butter Masala": "/images/paneer-butter-masala.jpg",
+  "Paneer Tikka Salad": "/images/paneer-tikka-salad.jpg",
+  "Pani Puri": "/images/pani-puri.jpg",
+  "Pav Bhaji": "/images/pav-bhaji.jpg",
+  "Peanut Chikki": "/images/peanut-chikki.jpg",
+  "Prawn Curry": "/images/prawn-curry.jpg",
+  "Quinoa Salad": "/images/quinoa-salad.jpg",
+  "Rasmalai": "/images/rasmalai.jpg",
+  "Rava Upma": "/images/rava-upma.jpg",
+  "Rogan Josh": "/images/rogan-josh.jpg",
+  "Schezwan Fried Rice": "/images/schezwan-fried-rice.jpg",
+  "Sprouts Chaat": "/images/healthy.jpg",
+  "Vada Pav": "/images/vada-pav.jpg",
+  "Veg Dum Biryani": "/images/veg-dum-biryani.jpg",
+  "Veg Hakka Noodles": "/images/veg-hakka-noodles.jpg",
+  "Veg Manchurian": "/images/veg-manchurian.jpg",
+  "Veg Thali (Coastal)": "/images/veg-thali-coastal.jpg",
+}
+
+function stripVariant(name: string): string {
+  return name.replace(/ \((Combo|Large|Regular|Special)\)$/, '')
+}
+
 export function dishImage(name: string, kind?: string, cuisine?: string | null): string {
+  const base = stripVariant(name)
+  if (DISH_IMAGE_MAP[base]) return DISH_IMAGE_MAP[base]
   for (const [pattern, image] of DISH_KEYWORDS) {
     if (pattern.test(name)) return image
   }

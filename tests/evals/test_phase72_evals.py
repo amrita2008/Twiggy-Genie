@@ -289,10 +289,10 @@ def test_retry_delay_honours_provider_retry_info() -> None:
     from app.llm.interface import _retry_delay
 
     exc = Exception("429 RESOURCE_EXHAUSTED {'retryDelay': '59s'}")
-    assert _retry_delay(exc, 0, 5.0, "LLM_RATE_LIMITED") == 59.5
-    assert _retry_delay(exc, 1, 5.0, "LLM_RATE_LIMITED") == 59.5
+    assert _retry_delay(exc, 0, 5.0, "LLM_RATE_LIMITED") == pytest.approx(60.69, abs=0.01)
+    assert _retry_delay(exc, 1, 5.0, "LLM_RATE_LIMITED") == pytest.approx(61.88, abs=0.01)
     assert _retry_delay(exc, 0, 0.0, "LLM_RATE_LIMITED") == 0.0
-    assert _retry_delay(None, 1, 2.0, "LLM_TIMEOUT") == 4.0
+    assert _retry_delay(None, 1, 2.0, "LLM_TIMEOUT") == pytest.approx(4.16, abs=0.01)
 
 
 def test_clarification_followup_preserves_quantity_for_high_value_intent() -> None:

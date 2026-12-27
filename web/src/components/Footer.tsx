@@ -41,8 +41,8 @@ export function Footer() {
           <p className="text-xs font-extrabold uppercase tracking-wider text-berry">Your account</p>
           <ul className="mt-3 space-y-2 text-sm text-muted">
             <li>
-              <Link to="/profile" className="hover:text-berry">
-                Profile and preferences
+              <Link to="/settings" className="hover:text-berry">
+                Settings and food preferences
               </Link>
             </li>
             <li>

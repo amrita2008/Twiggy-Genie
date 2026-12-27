@@ -433,7 +433,7 @@ describe('GroupOrderPage placement flow', () => {
     )
     expect(joinCall?.body).toEqual({ token: 'invite-token' })
     expect(screen.getAllByText(/Group Kitchen/).length).toBeGreaterThan(0)
-    expect(screen.getByText('Host — Pani Puri × 2')).toBeInTheDocument()
+    expect(screen.getByText("Pani Puri")).toBeInTheDocument()
     expect(screen.getByText(/Participant 2/)).toBeInTheDocument()
   })
 

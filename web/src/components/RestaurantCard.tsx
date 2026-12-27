@@ -8,7 +8,7 @@ import { FoodArt } from './FoodArt'
 export function RestaurantCard({ restaurant }: { restaurant: RestaurantResult }) {
   const primaryCuisine = restaurant.cuisines[0]
   return (
-    <article className="card group overflow-hidden transition duration-200 hover:-translate-y-0.5 hover:border-berry/25 hover:shadow-lift">
+    <article className="card group overflow-hidden transition duration-200 hover:-translate-y-0.5 hover:border-burgundy/25 hover:shadow-lift">
       <Link
         to={`/restaurant/${restaurant.restaurant_id}`}
         state={{ cuisine: primaryCuisine }}
@@ -18,13 +18,12 @@ export function RestaurantCard({ restaurant }: { restaurant: RestaurantResult })
           <FoodArt
             src={cuisineImage(primaryCuisine)}
             alt={`Illustrative ${primaryCuisine ?? 'Indian'} food`}
-            className="aspect-[16/9] w-full"
-            imageClassName="transition duration-500 group-hover:scale-[1.03]"
+            className="aspect-[16/9] w-full transition duration-500 group-hover:scale-[1.03]"
           />
           <span
             className={`absolute left-3 top-3 rounded-md px-2 py-1 text-[10px] font-extrabold uppercase tracking-wider ${
               restaurant.is_open
-                ? 'bg-white/95 text-success'
+                ? 'bg-emerald-50 text-emerald-700'
                 : 'bg-ink/85 text-white'
             }`}
           >
@@ -41,14 +40,14 @@ export function RestaurantCard({ restaurant }: { restaurant: RestaurantResult })
                 {restaurant.cuisines.join(' · ')}
               </p>
             </div>
-            <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line text-muted transition group-hover:border-magenta group-hover:text-magenta">
+            <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line text-muted transition group-hover:border-burgundy group-hover:text-burgundy">
               <ArrowUpRight size={15} aria-hidden="true" />
             </span>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-ink">
             {restaurant.rating !== null ? (
               <span className="inline-flex items-center gap-1">
-                <Star size={13} className="fill-amber-400 text-amber-400" aria-hidden="true" />
+                <Star size={13} className="fill-emerald-400 text-emerald-400" aria-hidden="true" />
                 {restaurant.rating.toFixed(1)}
               </span>
             ) : null}
@@ -60,7 +59,7 @@ export function RestaurantCard({ restaurant }: { restaurant: RestaurantResult })
             </span>
           </div>
           {restaurant.matching_dishes.length > 0 ? (
-            <ul className="mt-3 space-y-1 border-t border-line/80 pt-3 text-xs text-muted">
+            <ul className="mt-3 space-y-1 border-t border-line pt-3 text-xs text-muted">
               {restaurant.matching_dishes.slice(0, 2).map((dish) => (
                 <li key={dish.dish_id} className="flex items-center justify-between gap-2">
                   <span className="truncate">{dish.name}</span>

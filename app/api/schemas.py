@@ -61,12 +61,27 @@ class CurrentUserResponse(BaseModel):
     email: str
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetRequestResponse(BaseModel):
+    status: str
+    message: str
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=512)
+    new_password: str = Field(min_length=1, max_length=128)
+
+
 class ProfileUpdate(BaseModel):
     address: str | None = Field(default=None, max_length=500)
     city: str | None = Field(default=None, min_length=1, max_length=60)
     lat: float | None = Field(default=None, ge=-90, le=90)
     lng: float | None = Field(default=None, ge=-180, le=180)
     diet: Diet | None = None
+    # None is rejected by the service so a restriction is never cleared silently.
     allergens: list[str] | None = Field(default=None, max_length=20)
     default_budget_inr: int | None = Field(default=None, gt=0, le=100000)
 

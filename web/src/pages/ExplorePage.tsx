@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Filter, RefreshCw, Search, SearchX, SlidersHorizontal } from 'lucide-react'
+import { Clock, Filter, RefreshCw, Search, SearchX, SlidersHorizontal } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { restaurantsApi, userFacingError, type SearchParams } from '../lib/api'
 import { CUISINES, allergenLabel, dietLabel } from '../lib/format'
@@ -23,6 +23,25 @@ function spiceValue(minSpice?: number, maxSpice?: number): string {
   if (minSpice === 2 && maxSpice === 3) return 'medium'
   if (minSpice === undefined && maxSpice === 1) return 'mild'
   return 'any'
+}
+
+function formatNextOpening(value: string): string | null {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return null
+  const time = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date)
+  const dayKey = (input: Date) =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(input)
+  const day = dayKey(date) === dayKey(new Date()) ? 'today' : 'tomorrow'
+  return `${day} at ${time} IST`
 }
 
 export function ExplorePage() {
@@ -82,6 +101,12 @@ export function ExplorePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queryKey, profileKey, retryKey])
 
+  // Refresh periodically so open/closed state follows the current local time.
+  useEffect(() => {
+    const timer = window.setInterval(() => setRetryKey((value) => value + 1), 60000)
+    return () => window.clearInterval(timer)
+  }, [])
+
   function updateParams(updates: Record<string, string | null>, resetOffset = true) {
     const next = new URLSearchParams(searchParams)
     for (const [key, value] of Object.entries(updates)) {
@@ -126,6 +151,40 @@ export function ExplorePage() {
     searchParams.get('spice') ??
     spiceValue(params.min_spice, params.max_spice)
 
+  const availability = data?.availability
+  const cityHasNoRestaurants = Boolean(
+    availability && availability.city_restaurant_count === 0,
+  )
+  const allMatchingClosed = Boolean(
+    availability?.all_matching_closed && !params.include_closed && offset === 0,
+  )
+  const noMatchingRestaurants = Boolean(
+    availability &&
+      availability.matching_restaurant_count === 0 &&
+      !cityHasNoRestaurants &&
+      offset === 0,
+  )
+  const nextOpeningText =
+    availability?.next_opening_at ? formatNextOpening(availability.next_opening_at) : null
+
+  const includeClosedButton = !params.include_closed ? (
+    <Button variant="secondary" onClick={() => updateParams({ include_closed: 'true' })}>
+      Include closed restaurants
+    </Button>
+  ) : null
+  const clearOrBackButton =
+    hasFilters || offset > 0 ? (
+      <Button
+        variant="ghost"
+        onClick={() => {
+          if (offset > 0) updateParams({ offset: null })
+          else clearFilters()
+        }}
+      >
+        {offset > 0 ? 'Go back to first page' : 'Clear filters'}
+      </Button>
+    ) : null
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
       <div className="flex flex-col gap-2">
@@ -138,7 +197,7 @@ export function ExplorePage() {
       </div>
 
       {profile ? (
-        <div className="mt-4 inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-berry/15 bg-berry-soft/60 px-3 py-2 text-xs font-medium text-berry">
+        <div className="mt-4 inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-burgundy/15 bg-ivory/60 px-3 py-2 text-xs font-medium text-burgundy">
           <span className="font-bold">Profile applied:</span>
           <span>{dietLabel(profile.diet)}</span>
           <span aria-hidden="true">·</span>
@@ -341,24 +400,56 @@ export function ExplorePage() {
             </div>
           ) : data && data.results.length === 0 ? (
             <div className="mt-4">
-              <EmptyState
-                icon={<SearchX size={22} aria-hidden="true" />}
-                title="No restaurants match these filters"
-                message="Try a different dish, remove a filter or include closed restaurants. Your profile diet and allergens stay applied."
-                action={
-                  hasFilters || offset > 0 ? (
-                    <Button
-                      variant="secondary"
-                      onClick={() => {
-                        if (offset > 0) updateParams({ offset: null })
-                        else clearFilters()
-                      }}
-                    >
-                      {offset > 0 ? 'Go back to first page' : 'Clear filters'}
-                    </Button>
-                  ) : undefined
-                }
-              />
+              {cityHasNoRestaurants ? (
+                <EmptyState
+                  icon={<SearchX size={22} aria-hidden="true" />}
+                  title="No restaurants in this city yet"
+                  message={`We do not have any restaurants listed in ${profile?.city ?? 'this city'} yet. Try another city in your profile.`}
+                  action={
+                    hasFilters || offset > 0 ? (
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        {clearOrBackButton}
+                      </div>
+                    ) : undefined
+                  }
+                />
+              ) : allMatchingClosed ? (
+                <EmptyState
+                  icon={<Clock size={22} aria-hidden="true" />}
+                  title="Restaurants are currently closed. Please check back during restaurant operating hours."
+                  message={
+                    nextOpeningText
+                      ? `Next opening: ${nextOpeningText}. You can still include closed restaurants to browse their menus.`
+                      : 'No next opening time is available. You can include closed restaurants to browse their menus.'
+                  }
+                  action={
+                    !params.include_closed || hasFilters || offset > 0 ? (
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        {includeClosedButton}
+                        {clearOrBackButton}
+                      </div>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <EmptyState
+                  icon={<SearchX size={22} aria-hidden="true" />}
+                  title={
+                    availability && noMatchingRestaurants
+                      ? 'No dishes match these filters'
+                      : 'No restaurants match these filters'
+                  }
+                  message="Try a different dish, remove a filter or include closed restaurants. Your profile diet and allergens stay applied."
+                  action={
+                    !params.include_closed || hasFilters || offset > 0 ? (
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        {includeClosedButton}
+                        {clearOrBackButton}
+                      </div>
+                    ) : undefined
+                  }
+                />
+              )}
             </div>
           ) : data ? (
             <>

@@ -7,9 +7,12 @@ from fastapi import status as http_status
 
 from app.api.schemas import (
     CurrentUserResponse,
+    ForgotPasswordRequest,
     LoginRequest,
     LoginResponse,
+    PasswordResetRequestResponse,
     ProfileResponse,
+    ResetPasswordRequest,
     SignupRequest,
     SignupResponse,
     StatusResponse,
@@ -20,6 +23,7 @@ from app.config import Settings
 from app.db.models import User
 from app.dependencies import AppSettings, DbSession
 from app.errors import AppError
+from app.services import password_reset as password_reset_service
 from app.services import profiles as profile_service
 
 router = APIRouter(tags=["auth"])
@@ -50,6 +54,18 @@ def set_session_cookie(response: Response, token: str, settings: Settings) -> No
         secure=settings.is_prod,
         samesite=settings.cookie_samesite,
         path="/",
+    )
+    if _use_partitioned_cookie(settings):
+        _append_partitioned(response)
+
+
+def clear_session_cookie(response: Response, settings: Settings) -> None:
+    response.delete_cookie(
+        SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        secure=settings.is_prod,
+        samesite=settings.cookie_samesite,
     )
     if _use_partitioned_cookie(settings):
         _append_partitioned(response)
@@ -117,13 +133,33 @@ async def logout(
     settings: AppSettings,
 ) -> StatusResponse:
     await auth_service.logout(session, auth)
-    response.delete_cookie(
-        SESSION_COOKIE_NAME,
-        path="/",
-        httponly=True,
-        secure=settings.is_prod,
-        samesite=settings.cookie_samesite,
+    clear_session_cookie(response, settings)
+    return StatusResponse(status="ok")
+
+
+@router.post("/api/auth/forgot-password", response_model=PasswordResetRequestResponse)
+async def forgot_password(
+    payload: ForgotPasswordRequest,
+    session: DbSession,
+    settings: AppSettings,
+) -> PasswordResetRequestResponse:
+    await password_reset_service.request_password_reset(
+        session, settings, email=str(payload.email)
     )
-    if _use_partitioned_cookie(settings):
-        _append_partitioned(response)
+    return PasswordResetRequestResponse(
+        status="ok", message=password_reset_service.GENERIC_RESET_MESSAGE
+    )
+
+
+@router.post("/api/auth/reset-password", response_model=StatusResponse)
+async def reset_password(
+    payload: ResetPasswordRequest,
+    response: Response,
+    session: DbSession,
+    settings: AppSettings,
+) -> StatusResponse:
+    await password_reset_service.reset_password(
+        session, token=payload.token, new_password=payload.new_password
+    )
+    clear_session_cookie(response, settings)
     return StatusResponse(status="ok")

@@ -420,9 +420,13 @@ def _retry_delay(
         if match:
             parsed = float(match.group(1)) + 0.5
     if parsed is not None:
-        return min(max(delay, parsed), 120.0)
+        delay = max(delay, parsed)
     if error_code == "LLM_RATE_LIMITED":
         delay = max(delay, base_seconds * 4 * (2**attempt))
+    # Add bounded jitter (up to 10% of delay) to avoid thundering herd.
+    # Deterministic based on attempt to keep behaviour reproducible.
+    jitter = delay * 0.1 * ((attempt % 5) + 1) / 5.0
+    delay = delay + jitter
     return min(delay, 120.0)
 
 

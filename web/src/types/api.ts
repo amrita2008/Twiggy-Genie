@@ -32,6 +32,11 @@ export interface SignupInput {
   profile: SignupProfileInput
 }
 
+export interface PasswordResetRequestResponse {
+  status: string
+  message: string
+}
+
 export interface SignupResponse {
   user_id: string
   email: string
@@ -85,11 +90,21 @@ export interface AppliedProfile {
   allergens: string[]
 }
 
+export interface SearchAvailability {
+  city_restaurant_count: number
+  matching_restaurant_count: number
+  open_matching_count: number
+  closed_matching_count: number
+  all_matching_closed: boolean
+  next_opening_at: string | null
+}
+
 export interface SearchResponse {
   results: RestaurantResult[]
   hidden_for_safety: number
   hidden_unverified: number
   applied_profile: AppliedProfile
+  availability?: SearchAvailability
 }
 
 export interface MenuRestaurant {

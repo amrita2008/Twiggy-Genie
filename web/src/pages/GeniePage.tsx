@@ -1018,7 +1018,7 @@ export function GeniePage() {
       </div>
 
       {profile ? (
-        <div className="mt-3 inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-berry/15 bg-berry-soft/55 px-3 py-1.5 text-[11px] font-medium text-berry">
+        <div className="mt-3 inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-burgundy/15 bg-ivory/55 px-3 py-1.5 text-[11px] font-medium text-burgundy">
           <ShieldCheck size={13} aria-hidden="true" />
           <span className="font-bold">Genie sees your profile:</span>
           <span>{dietLabel(profile.diet)}</span>
@@ -1098,7 +1098,7 @@ export function GeniePage() {
                       key={suggestion}
                       type="button"
                       onClick={() => void sendMessage(suggestion)}
-                      className="rounded-lg border border-line bg-white px-3 py-2 text-xs font-semibold text-ink transition hover:border-berry/35 hover:bg-berry-soft/60 hover:text-berry"
+                      className="rounded-lg border border-line bg-white px-3 py-2 text-xs font-semibold text-ink transition hover:border-burgundy/35 hover:bg-ivory/60 hover:text-burgundy"
                     >
                       {suggestion}
                     </button>
@@ -1145,7 +1145,7 @@ export function GeniePage() {
                       key={item.id}
                       className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${
                         item.status === 'blocked'
-                          ? 'border-amber-300 bg-amber-50/70 text-amber-950'
+                          ? 'border-burgundy-300 bg-ivory/70 text-burgundy'
                           : item.status === 'done'
                             ? 'border-emerald-200 bg-emerald-50/60 text-ink'
                             : 'border-line bg-white text-ink'
@@ -1176,7 +1176,7 @@ export function GeniePage() {
 
                 {pendingApproval ? (
                   <section
-                    className="rounded-2xl border-2 border-berry/20 bg-white p-4 shadow-card sm:p-5"
+                    className="rounded-2xl border-2 border-burgundy/20 bg-white p-4 shadow-card sm:p-5"
                     aria-label="Order review and approval"
                   >
                     <div className="flex items-center gap-2">
@@ -1287,7 +1287,7 @@ export function GeniePage() {
                         />
 
                         {pendingApproval.data.requires_high_value_ack ? (
-                          <div className="mt-3 rounded-xl border-2 border-coral/50 bg-rose-50 p-4">
+                          <div className="mt-3 rounded-xl border-2 border-burgundy/50 bg-ivory/80 p-4">
                             <p className="flex items-start gap-1.5 text-sm font-extrabold text-danger">
                               <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
                               <span>

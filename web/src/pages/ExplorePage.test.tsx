@@ -109,6 +109,98 @@ describe('ExplorePage', () => {
     })
   })
 
+  it('offers to include closed restaurants when no open results are found', async () => {
+    const { calls, user } = renderApp({
+      route: '/explore',
+      routes: [{ method: 'GET', path: /^\/api\/restaurants\?/, handler: json(EMPTY_RESULTS) }],
+    })
+    expect(await screen.findByText('No restaurants match these filters')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Include closed restaurants' }))
+    await waitFor(() => {
+      const call = calls.filter((item) => item.pathname === '/api/restaurants').at(-1)
+      expect(new URLSearchParams(call?.search).get('include_closed')).toBe('true')
+    })
+  })
+
+  it('shows the closed-hours message and next opening time when all restaurants are closed', async () => {
+    const closedResults: SearchResponse = {
+      ...EMPTY_RESULTS,
+      availability: {
+        city_restaurant_count: 3,
+        matching_restaurant_count: 3,
+        open_matching_count: 0,
+        closed_matching_count: 3,
+        all_matching_closed: true,
+        next_opening_at: '2026-12-27T10:00:00+05:30',
+      },
+    }
+    const { calls, user } = renderApp({
+      route: '/explore',
+      routes: [{ method: 'GET', path: /^\/api\/restaurants\?/, handler: json(closedResults) }],
+    })
+    expect(
+      await screen.findByText(
+        'Restaurants are currently closed. Please check back during restaurant operating hours.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/Next opening:/)).toBeInTheDocument()
+    expect(screen.getByText(/10:00/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Include closed restaurants' }))
+    await waitFor(() => {
+      const call = calls.filter((item) => item.pathname === '/api/restaurants').at(-1)
+      expect(new URLSearchParams(call?.search).get('include_closed')).toBe('true')
+    })
+  })
+
+  it('does not say restaurants are closed when the city has no restaurants', async () => {
+    const noCityResults: SearchResponse = {
+      ...EMPTY_RESULTS,
+      availability: {
+        city_restaurant_count: 0,
+        matching_restaurant_count: 0,
+        open_matching_count: 0,
+        closed_matching_count: 0,
+        all_matching_closed: false,
+        next_opening_at: null,
+      },
+    }
+    renderApp({
+      route: '/explore',
+      routes: [{ method: 'GET', path: /^\/api\/restaurants\?/, handler: json(noCityResults) }],
+    })
+    expect(await screen.findByText('No restaurants in this city yet')).toBeInTheDocument()
+    expect(
+      screen.queryByText(
+        'Restaurants are currently closed. Please check back during restaurant operating hours.',
+      ),
+    ).not.toBeInTheDocument()
+  })
+
+  it('shows a separate no-matching message when open restaurants exist', async () => {
+    const noMatchResults: SearchResponse = {
+      ...EMPTY_RESULTS,
+      availability: {
+        city_restaurant_count: 4,
+        matching_restaurant_count: 0,
+        open_matching_count: 0,
+        closed_matching_count: 0,
+        all_matching_closed: false,
+        next_opening_at: null,
+      },
+    }
+    renderApp({
+      route: '/explore?cuisine=Seafood',
+      routes: [{ method: 'GET', path: /^\/api\/restaurants\?/, handler: json(noMatchResults) }],
+    })
+    expect(await screen.findByText('No dishes match these filters')).toBeInTheDocument()
+    expect(
+      screen.queryByText(
+        'Restaurants are currently closed. Please check back during restaurant operating hours.',
+      ),
+    ).not.toBeInTheDocument()
+  })
+
   it('shows an API error and retries safely', async () => {
     let attempts = 0
     renderApp({

@@ -91,6 +91,18 @@ class Settings(BaseSettings):
     rate_limit_rest_per_min: int = Field(default=120, ge=1)
     rate_limit_mcp_per_min: int = Field(default=120, ge=1)
     rate_limit_chat_per_min: int = Field(default=20, ge=1)
+    rate_limit_password_reset_per_min: int = Field(default=5, ge=1)
+
+    # Password reset lifetime and optional SMTP email delivery
+    password_reset_ttl_min: int = Field(default=15, ge=1, le=120)
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_from_email: str | None = None
+    smtp_from_name: str = "Twiggy Genie"
+    smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False
 
     # Optional notifications
     n8n_webhook_url: SecretStr | None = None
@@ -126,7 +138,15 @@ class Settings(BaseSettings):
         return raw
 
     @field_validator(
-        "domain", "gemini_api_key", "n8n_webhook_url", "n8n_webhook_secret", mode="before"
+        "domain",
+        "gemini_api_key",
+        "n8n_webhook_url",
+        "n8n_webhook_secret",
+        "smtp_host",
+        "smtp_username",
+        "smtp_password",
+        "smtp_from_email",
+        mode="before",
     )
     @classmethod
     def _empty_string_to_none(cls, value: object) -> object:
@@ -223,6 +243,10 @@ class Settings(BaseSettings):
             raise ValueError("DOMAIN must be a public hostname when APP_ENV=prod")
         if self.gemini_api_key is None:
             raise ValueError("GEMINI_API_KEY is required when APP_ENV=prod")
+        if self.smtp_host is not None and not (self.smtp_use_tls or self.smtp_use_ssl):
+            raise ValueError(
+                "SMTP_USE_TLS or SMTP_USE_SSL must be enabled when SMTP is configured in production"
+            )
 
         url = make_url(self.database_url.get_secret_value())
         password = url.password or ""

@@ -9,6 +9,7 @@ import type {
   GroupOrderResponse,
   MenuResponse,
   Order,
+  PasswordResetRequestResponse,
   PendingApprovalResponse,
   PreviewResponse,
   Profile,
@@ -135,6 +136,18 @@ export const authApi = {
   logout: () =>
     apiRequest<{ status: string }>('/api/auth/logout', {
       method: 'POST',
+      suppressUnauthorized: true,
+    }),
+  forgotPassword: (email: string) =>
+    apiRequest<PasswordResetRequestResponse>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: { email },
+      suppressUnauthorized: true,
+    }),
+  resetPassword: (token: string, newPassword: string) =>
+    apiRequest<{ status: string }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: { token, new_password: newPassword },
       suppressUnauthorized: true,
     }),
 }

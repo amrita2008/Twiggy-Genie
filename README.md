@@ -91,6 +91,8 @@ cookie or `Authorization: Bearer <token>`.
 | `POST /api/auth/signup` | Create a user, profile and session token |
 | `POST /api/auth/login` | Authenticate and issue a session token |
 | `POST /api/auth/logout` | Revoke the current session token |
+| `POST /api/auth/forgot-password` | Request a single-use password reset email (generic success message) |
+| `POST /api/auth/reset-password` | Set a new password from a valid reset token and revoke all sessions |
 | `GET /api/auth/me` | Return the current user |
 | `GET /api/profile` | Read the current user's profile |
 | `PUT /api/profile` | Update the current user's profile |
@@ -254,6 +256,36 @@ Maximum request body: 64 KB. Oversized requests return HTTP 413.
 120 MCP tool calls per minute per authenticated user, shared across all
 sessions. Exceeding the limit returns a structured `RATE_LIMITED` error with
 `retry_after_seconds`.
+
+Password reset requests and reset attempts are limited per IP by
+`RATE_LIMIT_PASSWORD_RESET_PER_MIN` (default 5 per minute).
+
+### Password reset email delivery
+
+Password reset emails use SMTP over TLS. Configure these environment variables
+in the local `.env` file, and in the Render service dashboard for production:
+
+- `SMTP_HOST`: SMTP hostname from your email provider (for example `smtp.resend.com`).
+- `SMTP_PORT`: `587` for STARTTLS, or `465` for implicit SSL.
+- `SMTP_USERNAME`: provider SMTP username.
+- `SMTP_PASSWORD`: provider SMTP password or API key (stored as a secret).
+- `SMTP_FROM_EMAIL`: verified sender address.
+- `SMTP_FROM_NAME`: sender display name (default `Twiggy Genie`).
+- `SMTP_USE_TLS`: `true` for STARTTLS on port 587 (default).
+- `SMTP_USE_SSL`: `true` for implicit SSL on port 465.
+- `PASSWORD_RESET_TTL_MIN`: reset link lifetime in minutes (default 15).
+
+The reset link uses the first origin in `CORS_ORIGINS` as the frontend base URL.
+When SMTP is not configured, `POST /api/auth/forgot-password` returns HTTP 503
+with code `EMAIL_NOT_CONFIGURED` and does not pretend that an email was sent.
+Delivery failures return HTTP 503 with code `EMAIL_DELIVERY_FAILED`.
+
+### Restaurant availability
+
+`GET /api/restaurants` returns an `availability` object with city restaurant
+counts, matching open and closed counts, `all_matching_closed`, and
+`next_opening_at` in Asia/Kolkata. Opening hours support overnight windows such
+as `18:00-02:00`. `include_closed=true` still returns closed restaurants.
 
 ### Tool annotations
 

@@ -123,7 +123,7 @@ export function HomePage() {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6 sm:py-6">
-      <section className="overflow-hidden rounded-3xl bg-wine text-cream shadow-lift">
+      <section className="overflow-hidden rounded-3xl bg-burgundy-deep text-ivory shadow-lift">
         <div className="grid lg:grid-cols-[1.02fr_0.98fr]">
           <div className="flex flex-col justify-center px-6 py-10 sm:px-10 sm:py-14 lg:px-14">
             <p className="inline-flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.22em] text-coral">
@@ -159,8 +159,7 @@ export function HomePage() {
               </p>
             ) : (
               <p className="mt-5 text-xs leading-relaxed text-cream/70">
-                Sign in to set your city, diet and allergens. Every menu and cart check uses your
-                profile.
+                Sign in to set your city, diet and allergens. Every menu and cart check uses your profile.
               </p>
             )}
           </div>
@@ -192,9 +191,9 @@ export function HomePage() {
             <Link
               key={offer.label}
               to={offer.to}
-              className="group w-[210px] shrink-0 snap-start overflow-hidden rounded-2xl border border-line bg-white shadow-card transition hover:-translate-y-0.5 hover:border-berry/25 sm:w-[235px]"
+              className="group w-[210px] shrink-0 snap-start overflow-hidden rounded-2xl border border-line bg-white shadow-card transition hover:-translate-y-0.5 hover:border-burgundy/25 sm:w-[235px]"
             >
-              <div className="relative aspect-[16/10] overflow-hidden bg-berry-soft">
+              <div className="relative aspect-[16/10] overflow-hidden bg-ivory">
                 <img
                   src={offer.image}
                   alt={`Illustrative food for ${offer.label}`}
@@ -257,35 +256,7 @@ export function HomePage() {
         </div>
       </section>
 
-      <section className="mt-12 overflow-hidden rounded-3xl border border-line bg-berry-soft">
-        <div className="grid items-stretch md:grid-cols-[1.05fr_0.95fr]">
-          <div className="flex flex-col justify-center px-6 py-8 sm:px-10">
-            <p className="section-eyebrow">Meet Genie</p>
-            <h2 className="mt-2 max-w-md text-balance font-display text-3xl font-semibold leading-tight sm:text-4xl">
-              Not sure what to eat? Tell Genie your mood.
-            </h2>
-            <p className="mt-3 max-w-lg text-sm leading-relaxed text-ink/70">
-              Genie searches real menus, builds your cart and shows the full order summary. It
-              waits for your explicit approval before placing an order.
-            </p>
-            <div className="mt-6">
-              <Link to="/genie" className="btn-primary">
-                Talk to Genie <ArrowRight size={16} aria-hidden="true" />
-              </Link>
-            </div>
-          </div>
-          <div className="relative min-h-[190px] md:min-h-[250px]">
-            <img
-              src="/images/banner.jpg"
-              alt="A shared Indian thali meal on a table"
-              loading="lazy"
-              className="absolute inset-0 h-full w-full object-cover"
-            />
-          </div>
-        </div>
-      </section>
-
-      <section className="mt-12" aria-labelledby="restaurants-heading">
+      <section className="mt-10 scroll-mt-32 sm:mt-12" aria-labelledby="restaurants-heading">
         <div className="flex items-end justify-between gap-4">
           <div>
             <p className="section-eyebrow">Near you</p>
@@ -331,8 +302,7 @@ export function HomePage() {
             <div>
               <h3 className="font-display text-2xl font-semibold">Sign in to see real menus near you</h3>
               <p className="mt-1 max-w-xl text-sm text-muted">
-                Twiggy Genie applies your city, diet and declared allergens to every search, menu and
-                cart check. Create an account to start ordering.
+                Twiggy Genie applies your city, diet and declared allergens to every search, menu and cart check. Create an account to start ordering.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -365,15 +335,23 @@ export function HomePage() {
           <div className="mt-5">
             <EmptyState
               icon={<ChefHat size={22} aria-hidden="true" />}
-              title="No open restaurants found"
-              message={`No restaurants in ${profile?.city ?? 'your city'} match your profile right now. You can check closed restaurants or update your profile.`}
+              title={
+                data.availability?.all_matching_closed
+                  ? 'Restaurants are currently closed. Please check back during restaurant operating hours.'
+                  : 'No open restaurants found'
+              }
+              message={
+                data.availability?.all_matching_closed
+                  ? 'Restaurants in your city are closed right now. You can still show closed restaurants to browse their menus.'
+                  : `No restaurants in ${profile?.city ?? 'your city'} match your profile right now. You can check closed restaurants or update your profile.`
+              }
               action={
                 <div className="flex flex-wrap justify-center gap-2">
                   <Link to="/explore?include_closed=true" className="btn-secondary">
                     Show closed restaurants
                   </Link>
-                  <Link to="/profile" className="btn-ghost">
-                    Review profile
+                  <Link to="/settings" className="btn-ghost">
+                    Review preferences
                   </Link>
                 </div>
               }
@@ -390,7 +368,7 @@ export function HomePage() {
               <div className="mt-10">
                 <div className="flex items-end justify-between gap-4">
                   <div>
-                    <p className="section-eyebrow">From today&apos;s menus</p>
+                    <p className="section-eyebrow">From today's menus</p>
                     <h3 className="mt-1 font-display text-2xl font-semibold">Dishes to try today</h3>
                   </div>
                 </div>
@@ -400,7 +378,7 @@ export function HomePage() {
                       key={dish.dish_id}
                       className="card flex w-[265px] shrink-0 snap-start flex-col overflow-hidden sm:w-[285px]"
                     >
-                      <div className="relative aspect-[16/10] overflow-hidden bg-berry-soft">
+                      <div className="relative aspect-[16/10] overflow-hidden bg-ivory">
                         <img
                           src={dishImage(dish.name, dish.kind, cuisine)}
                           alt={`Illustrative image for ${dish.name}`}
@@ -445,26 +423,30 @@ export function HomePage() {
             ) : null}
           </>
         ) : null}
+
+        {status === 'authenticated' && error ? (
+          <div className="mt-4">
+            <InlineAlert tone="warning">
+              Some sections could not refresh. <Button size="sm" variant="ghost" onClick={() => setRetryKey((value) => value + 1)}>Retry</Button>
+            </InlineAlert>
+          </div>
+        ) : null}
       </section>
 
       <section className="mt-12 grid gap-4 sm:grid-cols-3">
-        {[
-          {
-            icon: ShieldCheck,
-            title: 'Your safety rules run first',
-            text: 'Diet and declared allergens filter every search, menu and cart check in the backend.',
-          },
-          {
-            icon: Star,
-            title: 'Real menu details',
-            text: 'Prices, ratings, spice levels and allergen data come from the live restaurant dataset.',
-          },
-          {
-            icon: Clock,
-            title: 'Clear order confirmation',
-            text: 'See the full summary and total before approving. High-value orders need two confirmations.',
-          },
-        ].map((item) => {
+        {[{
+          icon: ShieldCheck,
+          title: 'Your safety rules run first',
+          text: 'Diet and declared allergens filter every search, menu and cart check in the backend.',
+        }, {
+          icon: Star,
+          title: 'Real menu details',
+          text: 'Prices, ratings, spice levels and allergen data come from the live restaurant dataset.',
+        }, {
+          icon: Clock,
+          title: 'Clear order confirmation',
+          text: 'See the full summary and total before approving. High-value orders need two confirmations.',
+        }].map((item) => {
           const Icon = item.icon
           return (
             <div key={item.title} className="card p-5">
@@ -479,9 +461,46 @@ export function HomePage() {
       </section>
       {status === 'authenticated' && error ? (
         <div className="mt-4">
-          <InlineAlert tone="warning">Some sections could not refresh. <Button size="sm" variant="ghost" onClick={() => setRetryKey((value) => value + 1)}>Retry</Button></InlineAlert>
+          <InlineAlert tone="warning">
+            Some sections could not refresh. <Button size="sm" variant="ghost" onClick={() => setRetryKey((value) => value + 1)}>Retry</Button>
+          </InlineAlert>
         </div>
       ) : null}
+
+      <section className="mt-12 border-t border-line pt-10" aria-labelledby="features-heading">
+        <div className="flex items-end justify-between gap-4">
+          <div>
+            <p className="section-eyebrow">Explore more</p>
+            <h2 id="features-heading" className="section-heading mt-1">
+              Discover Twiggy Genie
+            </h2>
+          </div>
+        </div>
+        <div className="mt-6 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
+          <FeatureLink title="Explore Restaurants" description="Browse real menus with dish cards and dietary badges." to="/explore" />
+          <FeatureLink title="AI Genie" description="Get dish suggestions and build your cart with approval." to="/genie" />
+          <FeatureLink title="Voice Ordering" description="Speak your order with animated listening." to="/" />
+          <FeatureLink title="Group Ordering" description="Collaborative carts with shared participants." to="/group-order" />
+          <FeatureLink title="Personalized Picks" description="Diet and allergens filter every search." to="/" />
+          <FeatureLink title="Dietary Preferences" description="Safety filters across all menus and carts." to="/settings" />
+          <FeatureLink title="Order Tracking" description="Track orders from prep to delivery." to="/orders" />
+          <FeatureLink title="User Settings" description="Update city, diet and allergens." to="/settings" />
+        </div>
+      </section>
     </div>
+  )
+}
+
+function FeatureLink({ title, description, to }: { title: string; description: string; to: string }) {
+  return (
+    <Link
+      to={to}
+      className="group block border-b border-line/60 pb-3 transition hover:border-burgundy/40"
+    >
+      <h3 className="font-display text-base font-semibold text-ink transition group-hover:text-burgundy">
+        {title}
+      </h3>
+      <p className="mt-0.5 text-xs leading-relaxed text-muted">{description}</p>
+    </Link>
   )
 }

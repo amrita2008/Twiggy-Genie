@@ -208,4 +208,26 @@ describe('ProfilePage', () => {
       expect(calls.some((call) => call.method === 'POST' && call.pathname === '/api/auth/logout')).toBe(true),
     )
   })
+
+  it('exposes food preferences from Settings with saved values prepopulated', async () => {
+    const updated = { ...TEST_PROFILE, allergens: ['peanut', 'dairy'], default_budget_inr: 600 }
+    const { calls, user } = renderApp({
+      route: '/settings',
+      routes: [{ method: 'PUT', path: '/api/profile', handler: json(updated) }],
+    })
+    expect(await screen.findByText('Settings')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Food Preferences' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Diet')).toHaveValue('veg')
+    expect(screen.getByRole('checkbox', { name: 'Peanut' })).toBeChecked()
+    expect(screen.getByLabelText('Default budget (₹)')).toHaveValue(500)
+
+    await user.click(screen.getByRole('checkbox', { name: 'Dairy' }))
+    const budget = screen.getByLabelText('Default budget (₹)')
+    await user.clear(budget)
+    await user.type(budget, '600')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('Your profile is saved.')).toBeInTheDocument()
+    const putCall = calls.find((call) => call.method === 'PUT' && call.pathname === '/api/profile')
+    expect(putCall?.body).toEqual({ allergens: ['peanut', 'dairy'], default_budget_inr: 600 })
+  })
 })

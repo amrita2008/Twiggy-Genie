@@ -132,10 +132,11 @@ export function ProfilePage() {
     <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="section-eyebrow">Profile</p>
+          <p className="section-eyebrow">Settings</p>
           <h1 className="mt-1 text-3xl font-semibold sm:text-4xl">Your food preferences</h1>
           <p className="mt-2 max-w-2xl text-sm text-muted">
             These values are applied on the server to every search, menu, cart add and order check.
+            Changes apply to future recommendations, carts and orders.
           </p>
         </div>
         <div className="inline-flex items-center gap-2 rounded-lg border border-berry/15 bg-berry-soft/60 px-3 py-2 text-xs font-semibold text-berry">
@@ -149,7 +150,7 @@ export function ProfilePage() {
       <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
         <section className="card p-5 sm:p-6" aria-labelledby="profile-form-heading">
           <h2 id="profile-form-heading" className="font-display text-2xl font-semibold">
-            Preferences
+            Food Preferences
           </h2>
           {error ? (
             <div className="mt-4">

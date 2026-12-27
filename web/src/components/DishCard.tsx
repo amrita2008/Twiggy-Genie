@@ -1,13 +1,18 @@
-import { Flame, Leaf, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { Flame, Leaf } from 'lucide-react'
 import type { DishBrief } from '../types/api'
-import { allergenLabel, formatInr } from '../lib/format'
+import { formatInr } from '../lib/format'
 import { dishImage } from '../lib/foodArt'
 import { AddToCartButton } from './AddToCartButton'
 import { FoodArt } from './FoodArt'
+import { DietaryBadge, AllergenWarning } from './DietaryBadge'
 
 export function KindMark({ kind }: { kind: string }) {
   const color =
-    kind === 'veg' ? 'border-emerald-600 text-emerald-600' : kind === 'egg' ? 'border-amber-500 text-amber-500' : 'border-red-700 text-red-700'
+    kind === 'veg'
+      ? 'border-emerald-600 text-emerald-600'
+      : kind === 'egg'
+        ? 'border-amber-500 text-amber-500'
+        : 'border-red-700 text-red-700'
   return (
     <span
       role="img"
@@ -23,7 +28,7 @@ export function KindMark({ kind }: { kind: string }) {
 function SpiceMeter({ level }: { level: number }) {
   if (level <= 0) return <span className="text-xs font-medium text-muted">Not spicy</span>
   return (
-    <span className="inline-flex items-center gap-1 text-xs font-semibold text-warning" title={`Spice level ${level} of 5`}>
+    <span className="inline-flex items-center gap-1 text-xs font-semibold text-coral" title={`Spice level ${level} of 5`}>
       <Flame size={13} className="text-coral" aria-hidden="true" />
       Spice {level}/5
     </span>
@@ -39,7 +44,6 @@ export function DishCard({
   cuisine?: string
   showDescription?: boolean
 }) {
-  const allergensVerified = dish.allergen_info === 'verified'
   return (
     <article className="card flex h-full flex-col overflow-hidden">
       <div className="relative">
@@ -73,25 +77,14 @@ export function DishCard({
           ) : null}
         </div>
         {showDescription && dish.description_clean ? (
-          <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-muted">{dish.description_clean}</p>
+          <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-muted">
+            {dish.description_clean}
+          </p>
         ) : null}
         <div className="mt-3 text-xs leading-relaxed">
-          {allergensVerified ? (
-            <div className="flex items-start gap-1.5 text-muted">
-              <ShieldCheck size={14} className="mt-0.5 shrink-0 text-success" aria-hidden="true" />
-              <span>
-                {dish.allergens && dish.allergens.length > 0
-                  ? `Contains: ${dish.allergens.map(allergenLabel).join(', ')}`
-                  : 'No declared allergens'}
-              </span>
-            </div>
-          ) : (
-            <div className="flex items-start gap-1.5 font-medium text-warning">
-              <ShieldAlert size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-              <span>Allergen data unverified. Treat as unknown.</span>
-            </div>
-          )}
+          <DietaryBadge dish={dish} showAllergens={dish.allergen_info === 'verified'} compact />
         </div>
+        <AllergenWarning dish={dish} />
         <div className="mt-auto pt-4">
           <AddToCartButton dishId={dish.dish_id} dishName={dish.name} />
         </div>
