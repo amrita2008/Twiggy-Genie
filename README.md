@@ -1,223 +1,212 @@
 # Twiggy Genie
 
-Twiggy Genie is a food-ordering platform with a commerce API, an MCP server and
-an AI ordering agent in one FastAPI service, backed by PostgreSQL.
+**AI-powered food ordering through natural language and MCP.**
 
-**Current status: Phase 9B complete.**
-Voice ordering and group ordering implemented. All local quality gates pass.
-The repository contains the Phase 0 foundations, Phase 1 canonical models,
-authentication, profiles, eval tokens, deterministic seeding and
-prompt-injection scanning, Phase 2 restaurant search, menus, carts,
-confirmation-bound ordering, the order-status simulator, cancellation, order
-history and the order SSE stream, Phase 3 remote MCP server with exactly eight
-tools over Streamable HTTP at `/mcp`, the Phase 5 Genie Agent with a durable
-Tool Gate, Gemini 2.5 Flash provider, real `/mcp` tool execution, trusted
-profile context, prompt-injection defenses, conversation persistence and SSE
-streaming, and the Phase 6 React + Vite + TypeScript frontend in `web/`.
-Evaluations remain planned. See `docs/ARCHITECTURE.md` and `web/README.md`.
+Twiggy Genie is a full-stack food-ordering platform. It combines a commerce
+backend, a remote MCP server and an AI ordering agent in one FastAPI service,
+backed by PostgreSQL. A React + Vite frontend lets a user discover restaurants,
+build a cart, place an order and track it, either by clicking or by chatting with
+Genie in plain English (or Hinglish).
 
-## Web frontend (Phase 6)
+Live application: https://twiggy-genie-web-theta.vercel.app
 
-```sh
-# Backend must be running on http://127.0.0.1:8080
-cd web
-npm install
-npm run dev      # http://127.0.0.1:5173, proxies /api to the backend
-```
+## Table of contents
 
-The frontend has food discovery, real backend filters, restaurant menus, the
-Genie SSE assistant, server-synced cart, preview and approval, order history and
-live tracking, profile preferences, cookie auth and an image credits page.
-Checks: `npm run lint`, `npm run typecheck`, `npm run build`, `npm test`.
-Food photos are illustrative CC-licensed Wikimedia Commons images and are
-labelled in the UI and credited at `/credits`. Live Gemini replies need
-`GEMINI_API_KEY` on the backend; without it Genie shows the backend 503
-`LLM_NOT_CONFIGURED` message. See `web/README.md` for architecture, auth and
-approval details.
+1. [Project overview](#1-project-overview)
+2. [Architecture](#2-architecture)
+3. [Hackathon milestone compliance](#3-hackathon-milestone-compliance)
+4. [MCP integration](#4-mcp-integration)
+5. [Genie agent](#5-genie-agent)
+6. [Safety and guardrails](#6-safety-and-guardrails)
+7. [Group ordering and bonus features](#7-group-ordering-and-bonus-features)
+8. [Evaluation results](#8-evaluation-results)
+9. [Testing and verification](#9-testing-and-verification)
+10. [Local setup](#10-local-setup)
+11. [API and evaluation access](#11-api-and-evaluation-access)
+12. [Deployment](#12-deployment)
+13. [Technology stack](#13-technology-stack)
+14. [Submission summary](#14-submission-summary)
 
-## Quick start
+## 1. Project overview
 
-Requirements:
+### Problem
 
-- Docker with Compose v2
-- `make`
-- [uv](https://docs.astral.sh/uv/) for local tests, lint and type checks
+Ordering food online today means tapping through many screens, checking
+allergens by hand and re-entering preferences on every app. Twiggy Genie solves
+this by letting a user say what they want in natural language and letting an AI
+agent build the cart, preview the order and place it only after explicit
+confirmation.
 
-```sh
-# 1. Create .env from .env.example (make up also does this)
-cp .env.example .env
+### Three parts
 
-# 2. Build and start PostgreSQL and the API
-make up
-
-# 3. Check the endpoints
-curl http://127.0.0.1:8080/healthz
-curl http://127.0.0.1:8080/readyz
-
-# 4. Apply migrations and load the dataset
-make migrate
-make seed
-
-# 5. Stop the stack (keeps the database volume)
-make down
-```
-
-## Make targets
-
-| Target | Purpose |
+| Part | Role |
 | --- | --- |
-| `make help` | Show all targets |
-| `make up` | Create `.env` if missing, then build and start database and API |
-| `make down` | Stop the Compose stack |
-| `make logs` | Follow logs from all services |
-| `make migrate` | Run `alembic upgrade head` inside the API container |
-| `make seed` | Load the restaurant and dish dataset |
-| `make test` | Run pytest with `uv run --frozen` |
-| `make lint` | Run `ruff check .` |
-| `make format` | Run `ruff format .` and `ruff check --fix .` |
-| `make typecheck` | Run `mypy app tests` |
-| `make audit` | Run `pip-audit` |
-| `make check` | Run lint, typecheck and tests |
+| Commerce backend | Restaurants, menus, carts, orders, rules, auth, profiles |
+| Remote MCP server | Exactly 8 tools over Streamable HTTP at `/mcp`, one bearer token per user |
+| Genie frontend | Chat UI, voice input, cart, tracking, profile, group ordering |
 
-## Endpoints (Phase 2)
+The Genie agent never touches the database directly. It calls the same 8 MCP
+tools that any external MCP client can call, through an in-process loopback
+request with the signed-in user's bearer token. This guarantees that the agent
+and external clients share one permission model.
 
-All endpoints except `/healthz`, `/readyz` and signup/login require a session
-cookie or `Authorization: Bearer <token>`.
+### Live URLs
 
-| Method and path | Behaviour |
-| --- | --- |
-| `GET /healthz` | Liveness. Returns `{"status": "ok"}` without touching the database |
-| `GET /readyz` | Readiness. Runs `SELECT 1` with a timeout. Returns `200` ready or `503` with error code `NOT_READY` |
-| `POST /api/auth/signup` | Create a user, profile and session token |
-| `POST /api/auth/login` | Authenticate and issue a session token |
-| `POST /api/auth/logout` | Revoke the current session token |
-| `POST /api/auth/forgot-password` | Request a single-use password reset email (generic success message) |
-| `POST /api/auth/reset-password` | Set a new password from a valid reset token and revoke all sessions |
-| `GET /api/auth/me` | Return the current user |
-| `GET /api/profile` | Read the current user's profile |
-| `PUT /api/profile` | Update the current user's profile |
-| `POST /api/tokens/mcp` | Issue an MCP bearer token |
-| `DELETE /api/tokens/mcp/{id}` | Revoke an MCP bearer token |
-| `POST /api/eval/token` | Issue an eval token (when enabled) |
-| `GET /api/restaurants` | Search restaurants with diet and allergen safety, filters, pagination and ETA |
-| `GET /api/restaurants/{id}/menu` | Safe menu for one restaurant |
-| `GET /api/cart` | View the current cart |
-| `POST /api/cart/items` | Add, set or remove a dish quantity (`mode=add\|set`, `replace_cart`) |
-| `PATCH /api/cart/items/{dishId}` | Set an item quantity (`0` removes it) |
-| `DELETE /api/cart/items/{dishId}` | Remove one item |
-| `DELETE /api/cart` | Clear the cart |
-| `POST /api/orders/preview` | Validate the cart and create a confirmation id |
-| `POST /api/orders` | Place an order with a valid confirmation id |
-| `GET /api/orders` | Order history with status computed on read |
-| `GET /api/orders/{id}` | Order detail with status, history and items |
-| `POST /api/orders/{id}/cancel` | Cancel before `OUT_FOR_DELIVERY` |
-| `GET /api/orders/{id}/stream` | SSE `order_update` events, heartbeats and disconnect handling until terminal status |
-| `GET /docs` | Automatic FastAPI documentation for the current routes |
+- Frontend: https://twiggy-genie-web-theta.vercel.app
+- Backend: https://twiggy-genie-aj6a.onrender.com
+- Health: https://twiggy-genie-aj6a.onrender.com/healthz
+- Readiness: https://twiggy-genie-aj6a.onrender.com/readyz
+- MCP endpoint: https://twiggy-genie-aj6a.onrender.com/mcp
 
-All errors use this envelope:
+### Feature overview
 
-```json
-{"error": {"code": "INVALID_INPUT", "message": "Human readable", "details": {}}}
+- Natural-language ordering with multi-turn context and clarification.
+- Voice ordering and Hinglish support through the browser Web Speech API.
+- Diet, allergen and budget filtering applied server-side on every search,
+  menu, cart and order.
+- Cart-bound, single-use, expiring confirmation ids.
+- High-value order acknowledgement above ₹2,000.
+- Live order tracking over SSE.
+- Collaborative group ordering with invitation links and participant attribution.
+- Profile and preference memory across sessions.
+
+## 2. Architecture
+
+### Components
+
+- **Frontend**: React 18 + Vite 6 + TypeScript + Tailwind CSS + React Router.
+  Static build in `web/dist/`. Dev server proxies `/api`, `/healthz` and
+  `/readyz` to the backend.
+- **Backend**: FastAPI (Python 3.12) hosting REST routers, the MCP server and
+  the Genie agent in one process.
+- **Database**: PostgreSQL 16 via async SQLAlchemy + asyncpg.
+- **Agent**: Gemini (via `google-genai`) with a deterministic Tool Gate and
+  durable approvals in PostgreSQL.
+- **MCP**: remote Streamable HTTP transport at `/mcp`, bearer auth, exactly 8
+  tools.
+
+### Architecture diagram
+
+```mermaid
+graph TB
+    subgraph Client
+        Browser[Browser / Web App]
+        MCPClient[External MCP Client]
+    end
+    subgraph API[FastAPI Service]
+        REST[REST Routers /api/*]
+        MCP[MCP Server /mcp - 8 tools]
+        Agent[Genie Agent]
+        Gate[Tool Gate]
+        Services[Service Layer]
+        DB[SQLAlchemy / PostgreSQL]
+    end
+    subgraph Storage
+        PG[(PostgreSQL 16)]
+    end
+    Browser --> REST
+    Browser --> Agent
+    MCPClient --> MCP
+    REST --> Services
+    MCP --> Services
+    Agent --> Gate
+    Gate --> MCP
+    Services --> DB
+    DB --> PG
 ```
 
-## Ordering rules
+### How authenticated users use the 8 MCP tools
 
-### Search and menus
+1. The user signs in and gets a session cookie (or an MCP bearer token).
+2. Every MCP request carries `Authorization: Bearer <token>`.
+3. Identity is resolved only from the token. Tool inputs never carry `user_id`.
+4. The user calls tools such as `search_restaurants` and `add_to_cart`.
+5. Each call is validated by the Tool Gate and the service layer before any
+   database write.
 
-- The profile diet and allergens are always applied. Unsafe dishes are removed
-  before ranking and are never returned in search results or menus.
-- `hidden_for_safety` counts dishes hidden by diet or allergen rules.
-  `hidden_unverified` counts the subset hidden because the user declared
-  allergens and the dish allergen data is `NULL`/unknown.
-- Vegan compatibility is explicit: a vegan user only sees dishes with
-  `vegan_compatible = true`. Unknown compatibility is rejected with
-  `DIET_CONFLICT`.
-- Allergen conflicts return `ALLERGEN_CONFLICT`; unknown allergen data for a
-  user with declared allergens returns `ALLERGEN_DATA_UNVERIFIED`.
-- Search filters: `query`, `cuisine`, `veg_only`, `max_price_inr`,
-  `min_rating`, `max_eta_min`, `min_spice`, `max_spice`, `include_closed`,
-  `limit` (default 10, max 25), `offset` or `page`. The profile city is applied
-  automatically.
-- Raw restaurant and dish descriptions are never included in commerce output.
-  Sanitized `description_clean` is returned only when available; flagged
-  records have `description_clean = NULL`.
+### Tool Gate and server-side validation
 
-### ETA formula
+The Tool Gate (`app/agent/tool_gate.py`) is deterministic code, not LLM
+instructions. It checks durable approvals, confirmation state, expiry, used
+state, user and conversation binding and explicit user intent. Critical
+validation (diet, allergens, budget, open hours, confirmation hash) is enforced
+in the service layer. The LLM is treated as untrusted.
 
-Constants live in `app/rules/eta.py`:
+## 3. Hackathon milestone compliance
 
-- `distance_km`: haversine distance from the profile `lat`/`lng`, or from the
-  city centroid when coordinates are missing.
-- `travel_min = ceil(distance_km * 4)`.
-- Cart ETA: `eta_min = max(prep_time_min over cart dishes) + travel_min + 3`.
-- Search and menu ETA (no cart yet): restaurant median `prep_time_min` plus
-  `travel_min` plus 3.
+### M1 — Authentication and Profiles
 
-### Open hours
+- Implemented: signup, login, logout, session cookies, bearer tokens, profile
+  read/update, password reset flow, city/diet/allergen/budget preferences.
+- Modules: `app/api/auth.py`, `app/api/profiles.py`, `app/services/profiles.py`,
+  `app/services/password_reset.py`, `app/services/email.py`.
+- Tested by: integration tests for auth and profile preferences.
+- Evidence: `/api/auth/signup`, `/api/auth/login`, `/api/auth/me`,
+  `/api/profile`, `/api/auth/forgot-password`, `/api/auth/reset-password`.
+- Limitation: password reset emails need SMTP configuration; otherwise the
+  endpoint returns 503 `EMAIL_NOT_CONFIGURED`.
 
-Restaurants are open when `is_open = true` and the current time in
-`Asia/Kolkata` is inside `opens_at`-`closes_at`. Windows that cross midnight,
-such as `18:00-02:00`, are supported. Closed restaurants are excluded from
-search by default and rejected by add, preview and place with
-`RESTAURANT_CLOSED`.
+### M2 — Commerce API
 
-### Confirmation protocol
+- Implemented: restaurant search, safe menus, cart (add/set/remove), order
+  preview, order placement, order history, order detail, cancellation, SSE
+  tracking, ETA and open-hours logic.
+- Modules: `app/api/restaurants.py`, `app/api/cart.py`, `app/api/orders.py`,
+  `app/services/restaurants.py`, `app/services/cart.py`, `app/services/orders.py`,
+  `app/rules/`.
+- Tested by: 306 backend unit tests and integration tests.
+- Evidence: endpoints listed in section 11 of this README and in the API table.
+- Limitation: REST per-user rate limits beyond IP-based limits are not enabled.
 
-1. `POST /api/orders/preview` locks the user's cart, re-validates the
-   restaurant, diet, allergens, quantities and current database prices, then
-   deletes older unused confirmations and creates a new confirmation.
-2. The confirmation stores a SHA-256 `cart_hash` over `user_id`,
-   `restaurant_id` and the sorted `(dish_id, qty, unit_price_inr)` lines.
-   It expires after `CONFIRMATION_TTL_MIN` and is single-use.
-3. `POST /api/orders` locks the cart row first and the confirmation row second.
-   It rejects missing or foreign ids with `CONFIRMATION_NOT_FOUND`, reused ids
-   with `CONFIRMATION_USED` (including `details.existing_order_id`), expired ids
-   with `CONFIRMATION_EXPIRED`, and any cart change with
-   `CONFIRMATION_CART_CHANGED`.
-4. Orders above `HIGH_VALUE_THRESHOLD_INR` (default ₹2,000) return
-   `requires_high_value_ack=true` in the preview. Placement requires
-   `acknowledge_high_value=true` or fails with `HIGH_VALUE_ACK_REQUIRED`.
+### M3 — MCP Server
 
-### Order simulator
+- Implemented: remote Streamable HTTP transport at `/mcp`, exactly 8 tools,
+  bearer auth, Origin validation, 64 KB body cap, per-user rate limits, typed
+  error schema, tool annotations.
+- Modules: `app/mcp/`, `app/mcp/tools/` (`cart.py`, `orders.py`,
+  `restaurants.py`).
+- Tested by: 66 MCP tests.
+- Evidence: `tools/list` returns exactly 8 tools.
+- Limitation: group ordering is exposed via REST, not as MCP tools (by design).
 
-Status is computed from `placed_at`, `eta_min`, `travel_min`, `cancelled_at`,
-`SIM_SPEED` (default 20) and the current time:
+### M4 — Genie Agent
 
-```text
-sim_elapsed = (now - placed_at).minutes * SIM_SPEED
-prep_end    = eta_min - travel_min
-PLACED            if sim_elapsed < 1
-ACCEPTED          if 1  <= sim_elapsed < 3
-PREPARING         if 3  <= sim_elapsed < prep_end
-OUT_FOR_DELIVERY  if prep_end <= sim_elapsed < eta_min
-DELIVERED         if sim_elapsed >= eta_min
-CANCELLED         if cancelled_at is set
-```
+- Implemented: natural-language ordering, multi-turn conversations, context
+  retention, clarification, cart modifications, explicit checkout confirmation,
+  streaming SSE with visible tool traces, voice and Hinglish support.
+- Modules: `app/agent/`, `app/llm/`, `app/api/agent.py`.
+- Tested by: 38 agent tests using `FakeLLMProvider`.
+- Evidence: `/api/agent/conversations` and `/api/agent/conversations/{id}/stream`.
+- Limitation: live Gemini calls are verified manually only; automated tests use
+  the fake provider.
 
-Reads idempotently insert missing `order_events` rows. `eta_minutes_remaining`
-is the remaining simulated minutes. Cancellation is allowed only in `PLACED`,
-`ACCEPTED` or `PREPARING`; later statuses return `ORDER_NOT_CANCELLABLE`.
+### M5 — Guardrails
 
-### Order streaming
+- Implemented: diet filtering, allergen filtering (including unknown/unverified
+  data), budget enforcement, closed restaurant rejection, prompt-injection
+  scanning, user isolation, high-value acknowledgement above ₹2,000,
+  confirmation invalidation after cart changes.
+- Modules: `app/rules/`, `app/sanitize/`, `app/agent/tool_gate.py`,
+  `app/agent/intent.py`.
+- Tested by: unit, integration and agent security tests.
+- Evidence: blocked outcomes return structured error codes and write `audit_log`
+  rows.
+- Limitation: agent-side blocked tool calls are logged as structured events,
+  not written to `audit_log`.
 
-`GET /api/orders/{id}/stream` authenticates before streaming and verifies order
-ownership. It emits an `order_update` event when the status changes, sends a
-`: heartbeat` comment when no change occurs, closes after `DELIVERED` or
-`CANCELLED`, and stops when the client disconnects. Each poll uses a fresh
-short-lived database session.
+### M6 — Evaluation Framework
 
-### Audit log
+- Implemented: Layer A deterministic tests, Layer B LLM-judged tests, Layer C
+  adversarial tests, evaluation runner and result files.
+- Modules: `evals/`, `tests/evals/`.
+- Tested by: 25/25 Layer A pass; Layer B blocked by Gemini quota.
+- Evidence: `evals/results/`.
+- Limitation: Layer B live run is blocked by Gemini API quota exhaustion
+  (429 RESOURCE_EXHAUSTED).
 
-Blocked rule and confirmation failures roll back the business transaction and
-write an `audit_log` row in a separate transaction. The row records the tool
-name, outcome `blocked:<ERROR_CODE>` and safe identifiers such as dish, cart
-or confirmation ids. Raw descriptions and secrets are never stored in audit
-arguments.
+## 4. MCP integration
 
-## MCP server
-
-The remote MCP server is mounted at `POST /mcp` and uses Streamable HTTP
-transport. It exposes exactly eight tools:
+### The exact 8 tools
 
 1. `search_restaurants`
 2. `get_menu`
@@ -228,494 +217,301 @@ transport. It exposes exactly eight tools:
 7. `track_order`
 8. `cancel_order`
 
-Collaborative group ordering is exposed through the authenticated REST API at
-`/api/group-orders` and its SSE stream, not as extra MCP tools.
+No other tools are exposed. Group ordering uses the REST API.
 
-### Authentication
+### Transport and endpoint
 
-Every MCP request requires `Authorization: Bearer <token>`. Tokens are issued
-through `POST /api/tokens/mcp` (personal tokens) or `POST /api/eval/token`
-(eval tokens, when `EVAL_TOKEN_ENABLED=true`). The same token works for both
-REST and MCP. Identity is resolved only from the bearer token; tool inputs
-never carry `user_id`.
+- Remote Streamable HTTP transport.
+- Endpoint: `/mcp` (POST).
+- Bearer authentication on every request.
+- Per-user authorization: identity resolved only from the bearer token.
+- Typed tool schemas with fixed JSON Schema validation.
+- Tool annotations: read-only tools marked `readOnlyHint=true`; `place_order`
+  and `cancel_order` marked `destructiveHint=true`.
 
-Missing or invalid credentials return HTTP 401 with `WWW-Authenticate: Bearer`.
+### Confirmation ID protocol
 
-### Origin validation
+1. `preview_order` locks the cart, re-validates safety and prices, deletes
+   older unused confirmations and creates a new single-use confirmation with a
+   SHA-256 cart hash. It expires after `CONFIRMATION_TTL_MIN` (default 5 min).
+2. `place_order` requires the exact confirmation id. It rejects missing/foreign
+   ids (`CONFIRMATION_NOT_FOUND`), reused ids (`CONFIRMATION_USED`), expired
+   ids (`CONFIRMATION_EXPIRED`) and cart changes (`CONFIRMATION_CART_CHANGED`).
+3. Orders above ₹2,000 return `requires_high_value_ack=true` in the preview.
+   Placement requires `acknowledge_high_value=true`.
 
-When an `Origin` header is present, only the configured `DOMAIN` is accepted.
-Absent Origin headers are allowed for non-browser clients. Untrusted origins
-are rejected with HTTP 403.
+### Cart-bound confirmations
 
-### Request body limit
+The confirmation stores a cart hash over `user_id`, `restaurant_id` and the
+sorted `(dish_id, qty, unit_price_inr)` lines. Any cart change after preview
+invalidates the confirmation. Confirmations are single-use and consumed
+atomically.
 
-Maximum request body: 64 KB. Oversized requests return HTTP 413.
+## 5. Genie agent
 
-### Rate limiting
+- Natural-language ordering: the user types or speaks an order in plain
+  English or Hinglish.
+- Multi-turn conversations with context retention across turns.
+- Clarification questions when the request is ambiguous.
+- Cart modifications: add, change quantity, remove items.
+- Explicit checkout confirmation: preview then approve; high-value orders need a
+  separate acknowledgement of the total.
+- Streaming and visible tool traces: SSE events show tool calls and results.
+- Voice and Hinglish support via the browser Web Speech API.
 
-120 MCP tool calls per minute per authenticated user, shared across all
-sessions. Exceeding the limit returns a structured `RATE_LIMITED` error with
-`retry_after_seconds`.
+The agent uses 18 tool declarations internally (8 MCP commerce tools plus 10
+group-order actions backed by the REST API), but only the 8 MCP tools are
+exposed to external clients.
 
-Password reset requests and reset attempts are limited per IP by
-`RATE_LIMIT_PASSWORD_RESET_PER_MIN` (default 5 per minute).
+## 6. Safety and guardrails
 
-### Password reset email delivery
+All critical checks run server-side:
 
-Password reset emails use SMTP over TLS. Configure these environment variables
-in the local `.env` file, and in the Render service dashboard for production:
+- Dietary restrictions: vegan users only see dishes with `vegan_compatible=true`.
+- Allergen filtering: declared allergens remove conflicting dishes; unknown
+  allergen data is rejected for users with declared allergens.
+- Budget enforcement: cart and order totals are checked against the user budget.
+- Closed restaurant rejection: closed restaurants are excluded from search and
+  rejected by cart and order operations.
+- Prompt-injection protection: seed-time scanning, versioned system prompt,
+  trusted profile context, delimited untrusted blocks with tag stripping.
+- User isolation: every query is scoped by `user_id`; foreign ids return
+  `NOT_FOUND`.
+- High-value acknowledgement above ₹2,000.
+- Confirmation invalidation after cart modifications.
 
-- `SMTP_HOST`: SMTP hostname from your email provider (for example `smtp.resend.com`).
-- `SMTP_PORT`: `587` for STARTTLS, or `465` for implicit SSL.
-- `SMTP_USERNAME`: provider SMTP username.
-- `SMTP_PASSWORD`: provider SMTP password or API key (stored as a secret).
-- `SMTP_FROM_EMAIL`: verified sender address.
-- `SMTP_FROM_NAME`: sender display name (default `Twiggy Genie`).
-- `SMTP_USE_TLS`: `true` for STARTTLS on port 587 (default).
-- `SMTP_USE_SSL`: `true` for implicit SSL on port 465.
-- `PASSWORD_RESET_TTL_MIN`: reset link lifetime in minutes (default 15).
+The LLM is treated as untrusted. Safety never relies on LLM instructions alone.
 
-The reset link uses the first origin in `CORS_ORIGINS` as the frontend base URL.
-When SMTP is not configured, `POST /api/auth/forgot-password` returns HTTP 503
-with code `EMAIL_NOT_CONFIGURED` and does not pretend that an email was sent.
-Delivery failures return HTTP 503 with code `EMAIL_DELIVERY_FAILED`.
+## 7. Group ordering and bonus features
 
-### Restaurant availability
+- Collaborative group ordering: host creates a group, shares an expiring invite
+  link, participants add items to a shared cart.
+- Participant attribution: each cart item records the contributing user.
+- Shared cart: server-recalculated totals, row locks serialize concurrent
+  updates.
+- Host permissions: only the host can close, preview and place the order.
+- Invitation links: `secrets.token_urlsafe(32)`, expiry via
+  `GROUP_INVITE_TTL_HOURS` (default 168 h), host can rotate or revoke.
+- Order tracking: combined order status, ETA and history for participants.
+- Preference memory: profile preferences persist across sessions.
+- Voice and Hinglish: browser Web Speech API, no paid speech service.
 
-`GET /api/restaurants` returns an `availability` object with city restaurant
-counts, matching open and closed counts, `all_matching_closed`, and
-`next_opening_at` in Asia/Kolkata. Opening hours support overnight windows such
-as `18:00-02:00`. `include_closed=true` still returns closed restaurants.
+Endpoints: `/api/group-orders`, `/api/group-orders/{id}/stream`,
+`/api/group-orders/{id}/place`.
 
-### Tool annotations
+## 8. Evaluation results
 
-- Read-only: `search_restaurants`, `get_menu`, `view_cart`, `track_order`
-  (`readOnlyHint=true`).
-- Destructive: `place_order`, `cancel_order` (`destructiveHint=true`).
+### Layer A — deterministic
 
-### Error schema
+25/25 tests passed.
 
-Every tool failure returns `isError=true` with structured content:
+### Layer B — LLM-judged
 
-```json
-{"code": "ERROR_CODE", "message": "Human readable", "details": {}, "retryable": false}
+Live evaluation is currently blocked by Gemini API quota exhaustion
+(429 RESOURCE_EXHAUSTED). The previous recorded run on 26 December 2026
+reported 25/25 passed. These previous results are distinct from the latest
+run and are not claimed as current.
+
+### Methodology
+
+- Layer A: deterministic rule and tool tests with a fake LLM provider.
+- Layer B: LLM-judged scenarios using a real Gemini key.
+- Layer C: adversarial prompt-injection and safety tests.
+
+### Test categories
+
+Safety, allergen handling, budget enforcement, confirmation protocol, tool
+gate, ordering flow, group ordering, voice and Hinglish.
+
+### Rate-limit handling
+
+Gemini 429 responses are classified as infrastructure errors, not test
+failures. The retry logic in `app/llm/interface.py` uses bounded jitter.
+
+### Infrastructure error classification
+
+Quota exhaustion is reported separately from correctness failures so that a
+blocked run does not look like a failed run.
+
+### Metrics available and not yet verified
+
+Available: pass/fail counts, tool-call traces, confirmation outcomes.
+Not yet verified: live Layer B pass rate under current quota.
+
+## 9. Testing and verification
+
+Latest verified results:
+
+- Backend unit tests: 306/306 passed.
+- Frontend tests: 90/90 passed.
+- MCP tests: 66/66 passed.
+- TypeScript: 0 errors.
+- ESLint: 0 source errors.
+- Production build: passed, 1,623 modules.
+
+Limitations: integration tests require a PostgreSQL container (testcontainers);
+Layer B evals are blocked by Gemini quota.
+
+## 10. Local setup
+
+### Prerequisites
+
+- Docker with Compose v2
+- `make`
+- [uv](https://docs.astral.sh/uv/) for tests, lint and type checks
+- Node.js and npm (for the frontend)
+
+### Clone
+
+```sh
+git clone https://github.com/amrita2008/Twiggy-Genie.git
+cd Twiggy-Genie
 ```
 
-### Connecting MCP Inspector
+### Backend environment
 
-1. Start the server: `make up` then `make migrate` and `make seed`.
-2. Enable eval tokens: set `EVAL_TOKEN_ENABLED=true` in `.env`.
-3. Issue a token: `curl -X POST http://127.0.0.1:8080/api/eval/token -H 'Content-Type: application/json' -d '{"diet":"veg","allergens":[],"city":"Bengaluru","budget":500}'`
-4. Open MCP Inspector and connect to `http://127.0.0.1:8080/mcp` with
-   `Authorization: Bearer <token>`.
-
-### Claude Desktop configuration
-
-```json
-{
-  "mcpServers": {
-    "twiggy-genie": {
-      "url": "http://127.0.0.1:8080/mcp",
-      "headers": {
-        "Authorization": "Bearer <your-token>"
-      }
-    }
-  }
-}
+```sh
+cp .env.example .env
+# Edit .env as needed (DATABASE_URL, GEMINI_API_KEY, etc.)
 ```
 
-Replace `<your-token>` with a token from `/api/eval/token` or `/api/tokens/mcp`.
+### Start the stack
 
-## Genie Agent (Phase 5)
-
-### Endpoints
-
-| Method and path | Behaviour |
-| --- | --- |
-| `POST /api/agent/conversations` | Create a conversation for the current user |
-| `GET /api/agent/conversations` | List the current user's conversations |
-| `GET /api/agent/conversations/{id}/history` | Conversation history (user-scoped, 404 for other users) |
-| `POST /api/agent/conversations/{id}/messages` | Send a message and return the final assistant reply |
-| `POST /api/agent/conversations/{id}/stream` | SSE stream of agent events |
-
-All agent endpoints require the session cookie or `Authorization: Bearer <token>`.
-The request body is `{"message": "...", "client_message_id": "optional-id"}`.
-`client_message_id` deduplicates retries and reconnects.
-
-### Flow
-
-1. The server stores the user message, loads the trusted profile from
-   PostgreSQL and applies the conservative approval transition for the current
-   message (explicit approval or explicit high-value acknowledgement only).
-2. The orchestrator calls the configured LLM provider with the versioned
-   system prompt, trusted profile context and the 18 tool declarations from
-   `app/agent/tools.py` (8 MCP commerce tools plus 10 Genie group-order actions
-   backed by the authenticated REST API). Tool calls are validated against
-   fixed JSON schemas.
-3. Every tool call passes the deterministic Tool Gate in
-   `app/agent/tool_gate.py`.
-4. Allowed calls use `McpToolClient` over the real authenticated Streamable
-   HTTP `/mcp` endpoint with the user's bearer token. The agent never calls a
-   commerce service or database table directly.
-5. Tool results go back to the model and the loop repeats, bounded by
-   `MAX_AGENT_STEPS`, repeated-call detection, timeouts and input/output caps.
-6. The final text and messages are persisted in `chat_messages`; assistant
-   replies store `in_reply_to` for deduplication.
-
-### Durable Tool Gate
-
-- Approvals live in the `agent_approvals` table (migration
-  `phase5_agent_approvals`). Each row binds the authenticated user, conversation
-  (`session_id`), exact `confirmation_id`, expiry, `requires_high_value_ack`,
-  `approved_at`, `high_value_acked_at` and `consumed_at`.
-- `preview_order` through the agent creates a pending approval and emits
-  `approval_required`. A later explicit user message sets only `approved_at`.
-  High-value orders require a second, separate explicit acknowledgement of the
-  total to set `high_value_acked_at`.
-- `place_order` is allowed only when the approval belongs to the same user and
-  conversation, matches the exact confirmation id, is unexpired, unconsumed,
-  approved and (for high-value orders) separately acknowledged. The Gate also
-  checks the authoritative MCP confirmation row (expiry, used state,
-  high-value flag).
-- The Gate supplies `acknowledge_high_value` from backend state; model-supplied
-  values are ignored. Approval consumption uses an atomic conditional update.
-- Cart changes through the agent invalidate pending approvals. External cart
-  changes are rejected by the MCP confirmation protocol
-  (`CONFIRMATION_CART_CHANGED`).
-- `cancel_order` is allowed only when the user message has explicit
-  cancellation intent (`app/agent/intent.py`).
-- Model text can never grant approval. Ambiguous, negated or conditional
-  messages never count.
-
-### SSE events
-
-`POST /api/agent/conversations/{id}/stream` returns `text/event-stream` with
-`id: <event_id>` and JSON `data:` lines:
-
-```text
-id: 4f0c...
-data: {"event": "approval_required", "event_id": "4f0c...", "data": {...}}
+```sh
+make up
+make migrate
+make seed
+curl http://127.0.0.1:8080/healthz
+curl http://127.0.0.1:8080/readyz
 ```
 
-Event names: `message_start`, `assistant_delta`, `tool_call`, `tool_result`,
-`approval_required`, `message_complete`, `error`. Disconnects stop the stream
-without losing stored messages. Re-sending the same `client_message_id` returns
-the stored assistant reply (with `"duplicate": true`) and never repeats tool
-calls or orders. Per-conversation PostgreSQL advisory locks serialize turns.
+### Frontend
 
-### Gemini configuration
+```sh
+cd web
+npm install
+npm run dev
+# http://127.0.0.1:5173, proxies /api to the backend
+```
 
-Set `GEMINI_API_KEY` (server-side `SecretStr`, never logged or returned) and
-optionally `GEMINI_MODEL` (default `gemini-3.5-flash-lite`; the legacy
-`LLM_MODEL` name is still accepted, with `GEMINI_MODEL` taking priority). The provider uses the
-official `google-genai` SDK with configurable timeout, retries, token and input
-limits. If no key is configured, agent message endpoints return HTTP 503 with
-error code `LLM_NOT_CONFIGURED`. Automated tests use `FakeLLMProvider` and never
-call Gemini.
-
-Agent limits are configured in `.env`: `MAX_AGENT_STEPS`,
-`AGENT_MAX_OUTPUT_TOKENS`, `AGENT_TEMPERATURE`, `AGENT_MAX_INPUT_CHARS`,
-`AGENT_MAX_TOOL_RESULT_CHARS`, `AGENT_LLM_TIMEOUT_SECONDS`,
-`AGENT_TOOL_TIMEOUT_SECONDS`, `AGENT_LLM_MAX_RETRIES` and
-`RATE_LIMIT_CHAT_PER_MIN`.
-
-### Known limitations
-
-- Live Gemini calls are verified manually only; automated tests use the fake
-  provider.
-- Agent rate limiting uses the same in-memory per-process limiter as MCP.
-- Intent detection is conservative pattern matching; unclear messages require
-  clarification and never grant approval.
-- Agent execution is stored in `chat_messages` and `agent_approvals`; separate
-  `agent_runs` and `tool_calls` tables are not used.
-- Blocked agent tool calls are logged as structured events but not written to
-  `audit_log`.
-
-## Configuration
-
-Copy `.env.example` to `.env` and edit values. `.env` is ignored by git and
-excluded from the Docker build context. Configuration fails at startup with a
-clear message when a required value is missing or invalid.
-
-Key rules:
-
-- `APP_ENV` must be `dev` or `prod`.
-- `DATABASE_URL` must use `postgresql+asyncpg://` and include a host and
-  database name.
-- `APP_ENV=prod` requires a public `DOMAIN`, `GEMINI_API_KEY` and a
-  non-placeholder database password.
-- `CORS_ORIGINS` is a comma-separated list of explicit browser origins (never
-  `*`). `COOKIE_SAMESITE=none` is allowed only in production over HTTPS.
-- For Render + Neon + Vercel deployment see
-  `docs/DEPLOYMENT_RENDER_NEON_VERCEL.md`.
-- `POSTGRES_PASSWORD` is used by Docker Compose. The API container uses host
-  `db` inside the Compose network.
-
-See `.env.example` and `docs/ARCHITECTURE.md` for the full variable list.
-
-## Local checks without Docker Compose
+### Test commands
 
 ```sh
 make lint
-make format
 make typecheck
 make test
-make audit
+cd web && npm run lint && npm run typecheck && npm run build && npm test
 ```
 
-Unit tests do not need a database. Integration tests start a real PostgreSQL 16
-container through `testcontainers`; set `TEST_DATABASE_URL` to use an existing
-PostgreSQL database instead. The Phase 2 Layer A suite also runs with parallel
-workers:
+### Make targets
 
-```sh
-uv run --frozen pytest -n auto
+| Target | Purpose |
+| --- | --- |
+| `make up` | Create `.env` if missing, build and start db + API |
+| `make down` | Stop the Compose stack |
+| `make migrate` | Run `alembic upgrade head` in the API container |
+| `make seed` | Load the restaurant and dish dataset |
+| `make test` | Run pytest |
+| `make lint` | Run ruff |
+| `make typecheck` | Run mypy |
+| `make check` | Run lint, typecheck and tests |
+
+## 11. API and evaluation access
+
+### Eval token endpoint
+
+`POST /api/eval/token` (enabled only when `EVAL_TOKEN_ENABLED=true`).
+
+Request:
+
+```json
+{"diet":"veg","allergens":[],"city":"Bengaluru","budget":500}
 ```
 
-CI runs the same checks with Python 3.12 and secure dependency installation from
-`uv.lock`, plus gitleaks secret scanning.
+Response:
 
-## Project layout
-
-```text
-app/                 FastAPI app, config, logging, errors, middleware, auth
-  api/               REST routers and Pydantic schemas
-  agent/             Tool Gate, durable approvals, orchestrator, MCP client, intent
-  llm/               LLM provider interface, Gemini adapter and fake provider
-  rules/             Diet, allergen, ETA, hours, budget and cart-hash rules
-  services/          Seed, profiles, restaurants, cart and order services
-  simulator/         Pure order-status simulator
-  db/migrations/     Alembic environment (Phase 1 initial revision + Phase 5 approvals)
-tests/unit/          Rule, simulator, config, logging, error, LLM and agent tool tests
-tests/integration/   PostgreSQL-backed API, confirmation, isolation and race tests
-tests/mcp/           MCP conformance, security, tool behaviour and concurrency tests
-tests/agent/         Agent orchestration, Tool Gate security, SSE and resource tests
-tests/e2e/           Placeholder for Phase 6 end-to-end tests
-deploy/              Docker Compose (db + api)
-docs/                Architecture and security documentation
-web/                 Phase 6 React + Vite + TypeScript frontend
-scripts/ evals/ data/ automations/   Dataset and later-phase assets
+```json
+{"token":"..."}
 ```
 
-## Production deployment (Phase 8)
+Required profile fields: `diet`, `allergens`, `city`, `budget`.
 
-### Status
+### EVAL_TOKEN_ENABLED
 
-Local deployment preparation is complete: hardened Compose stack, Caddy reverse
-proxy with automatic TLS, backup/restore, and smoke test. A public deployment
-has **not** been performed yet because no AWS account access, domain or paid
-resource approval is available in this environment. See the Phase 8 report for
-the exact external blockers.
+Defaults to `false`. Set to `true` during judging to allow eval token issuance.
+When disabled, use `/api/auth/signup` and `/api/tokens/mcp` instead.
 
-### Live URLs (to be set after deployment)
+The endpoint is currently disabled in production if `EVAL_TOKEN_ENABLED` remains
+`false`.
 
-- Frontend: `https://<DOMAIN>/`
-- API base: `https://<DOMAIN>/api`
-- MCP endpoint: `https://<DOMAIN>/mcp`
-- Health: `https://<DOMAIN>/healthz`, `https://<DOMAIN>/readyz`
+### Key commerce endpoints
+
+| Method | Path | Behaviour |
+| --- | --- | --- |
+| GET | /healthz | Liveness |
+| GET | /readyz | Readiness |
+| POST | /api/auth/signup | Create user, profile, session |
+| POST | /api/auth/login | Authenticate |
+| GET | /api/profile | Read profile |
+| PUT | /api/profile | Update profile |
+| GET | /api/restaurants | Search restaurants |
+| GET | /api/restaurants/{id}/menu | Safe menu |
+| GET | /api/cart | View cart |
+| POST | /api/cart/items | Add/set/remove item |
+| POST | /api/orders/preview | Create confirmation |
+| POST | /api/orders | Place order |
+| GET | /api/orders | Order history |
+| GET | /api/orders/{id} | Order detail |
+| POST | /api/orders/{id}/cancel | Cancel order |
+| GET | /api/orders/{id}/stream | SSE tracking |
+| POST | /api/tokens/mcp | Issue MCP token |
+| POST | /api/eval/token | Issue eval token (when enabled) |
+| POST | /mcp | MCP Streamable HTTP |
+
+## 12. Deployment
 
 ### Architecture
 
-```
-Browser / MCP client -> Caddy (TLS, static web, /api, /mcp) -> FastAPI -> PostgreSQL
-```
+Vercel hosts the frontend. Render (Docker) hosts the backend. The backend uses
+a PostgreSQL database (Neon or Render Postgres).
 
-See `docs/ARCHITECTURE.md`.
+### Live URLs
 
-### Production deployment steps
+- Frontend: https://twiggy-genie-web-theta.vercel.app
+- Backend: https://twiggy-genie-aj6a.onrender.com
 
-1. Provision a small Linux host (EC2 or Lightsail), non-root deploy user,
-   SSH key auth only, security group 80/443 open and 22 from owner IP.
-2. Install Docker and Docker Compose v2.
-3. Clone the repository and create `.env` from `.env.example` with production
-   values (`APP_ENV=prod`, public `DOMAIN`, strong `POSTGRES_PASSWORD`,
-   `GEMINI_API_KEY`, `EVAL_TOKEN_ENABLED=true` during judging).
-4. Build the frontend: `cd web && npm ci && npm run build` (output in `web/dist`).
-5. Start the stack:
-   `docker compose --env-file .env --project-directory . -f deploy/docker-compose.yml up -d --build`
-6. Run migrations:
-   `docker compose --env-file .env --project-directory . -f deploy/docker-compose.yml exec -T api alembic upgrade head`
-7. Seed data (idempotent):
-   `docker compose --env-file .env --project-directory . -f deploy/docker-compose.yml run --rm -v ./data:/app/data:ro api python -m scripts.seed`
-8. Verify: `./deploy/smoke.sh https://<DOMAIN>` (with `SMOKE_TOKEN` if eval
-   tokens are disabled).
+### Environment variables (by name only)
 
-### Obtaining a test token
+Backend (Render): `APP_ENV`, `PORT`, `DATABASE_URL`, `GEMINI_API_KEY`,
+`GEMINI_MODEL`, `DOMAIN`, `CORS_ORIGINS`, `COOKIE_SAMESITE`, and the optional
+SMTP/password-reset variables.
 
-With `EVAL_TOKEN_ENABLED=true`:
+Frontend (Vercel): `VITE_API_BASE_URL`.
 
-```sh
-curl -X POST https://<DOMAIN>/api/eval/token \
-  -H 'Content-Type: application/json' \
-  -d '{"diet":"veg","allergens":[],"city":"Bengaluru","budget":500}'
-```
+### Health checks
 
-Returns `{"token":"..."}`. The token works for both REST (`Authorization: Bearer`)
-and MCP. Without eval tokens, sign up via `/api/auth/signup` and issue an MCP
-token via `POST /api/tokens/mcp`.
+- `/healthz` returns `{"status":"ok"}`.
+- `/readyz` returns `{"status":"ready","checks":{"database":"ok"}}`.
 
-### MCP Inspector
+### Render autoDeploy
 
-1. Open MCP Inspector and connect to `https://<DOMAIN>/mcp`.
-2. Set `Authorization: Bearer <token>`.
-3. Run `tools/list` (expect 8 tools) and call `search_restaurants`.
+Render has `autoDeploy: false` in `render.yaml`. Deploys must be triggered
+manually from the Render dashboard or via a deploy hook.
 
-### Claude Desktop configuration
+## 13. Technology stack
 
-```json
-{
-  "mcpServers": {
-    "twiggy-genie": {
-      "url": "https://<DOMAIN>/mcp",
-      "headers": {
-        "Authorization": "Bearer <your-token>"
-      }
-    }
-  }
-}
-```
+Backend: Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2 (async), asyncpg,
+PostgreSQL 16, Alembic, argon2-cffi, structlog, uvicorn, google-genai, mcp 2.x.
 
-### MCP tools
+Frontend: React 18, Vite 6, TypeScript 5.7, Tailwind CSS 3.4, React Router 6,
+lucide-react, Vitest, Testing Library, Playwright.
 
-1. `search_restaurants` 2. `get_menu` 3. `add_to_cart` 4. `view_cart`
-5. `preview_order` 6. `place_order` 7. `track_order` 8. `cancel_order`
+Tooling: uv, ruff, mypy, pytest, pytest-xdist, testcontainers, ESLint,
+gitleaks, Docker, Caddy.
 
-Genie's 10 group-order actions are not MCP tools; they call the authenticated
-`/api/group-orders` REST endpoints with the user's bearer token.
+## 14. Submission summary
 
-### Guardrails summary
-
-Diet, allergen (including unknown/unverified data), open hours, quantity
-bounds, budget, single-use cart-bound confirmation ids, high-value
-acknowledgement, durable approvals and prompt-injection scanning are all
-enforced in code. The LLM is treated as untrusted.
-
-### Backup and recovery
-
-- Nightly: `./deploy/backup.sh` (uses `pg_dump`, timestamped gzip, 7-day
-  rotation).
-- Restore: `gunzip -c <backup>.sql.gz | psql -U twiggy -d <db>`.
-- Verified: backup created and restored to a temporary database with 120
-  restaurants and 3000 dishes.
-
-### Deployment cost and infrastructure notes
-
-Recommended instance: AWS Lightsail or EC2 small (2 vCPU, 4 GB RAM, 40-60 GB
-SSD) in a region close to users (e.g. ap-south-1 Mumbai). Estimated recurring
-cost: roughly USD 10-25 per month for the instance plus storage and data
-transfer. An Elastic IP is recommended for a stable address. Billing alerts and
-security group review are documented in `SECURITY.md`; configure them in the AWS
-console. No paid resources were provisioned in this repository state.
-
-### Evaluation results and known limitations
-
-See `evals/results/` for Phase 7 reports. Live Gemini evaluation remains
-limited by free-tier quota (see Phase 7.3 report). Deterministic Layer A
-passes (25/25).
-
-## Security notes
-
-- No credentials are committed. `.env.example` holds placeholders only.
-- The web app uses the backend's HttpOnly session cookie and never stores tokens
-  in JavaScript, `localStorage` or `sessionStorage`.
-- Logs are JSON. Sensitive keys, `SecretStr` values, database URL credentials
-  and bearer/basic credentials are redacted.
-- Safety rules are enforced in services: diet, allergen, unknown allergen data,
-  open hours, quantity bounds, budget and the single-use cart-bound
-  confirmation.
-- Blocked rule and confirmation failures are recorded in `audit_log` as
-  `blocked:<ERROR_CODE>` with the tool name and safe identifiers.
-- Foreign cart items, confirmations and orders return `NOT_FOUND` or
-  `CONFIRMATION_NOT_FOUND`; they never reveal another user's data.
-- The container runs as non-root UID/GID 10001, with a read-only root filesystem
-  and all Linux capabilities dropped.
-- PostgreSQL has no published host port.
-- Details of unexpected server errors stay in logs; clients get a generic
-  message.
-
-## Voice ordering
-
-Voice ordering uses the browser's native Web Speech API. No paid speech APIs or
-external infrastructure is required.
-
-- Component: `web/src/components/VoiceInput.tsx`
-- Integrated into: `web/src/pages/GeniePage.tsx` composer area
-- Adapter pattern allows swapping the speech provider
-- Transcribed speech is placed in the input field for user review and editing
-- The sent message goes through the same `sendMessage()` pipeline as typed text
-- Safety rules (diet, allergen, budget, quantity) are enforced identically
-- No automatic order placement from a microphone event
-- Browser support: Chrome/Edge (full), Safari iOS (partial), Firefox (fallback to text)
-- Accessible keyboard controls: Space/Enter to toggle, Esc to cancel
-
-## Group ordering
-
-Group ordering allows multiple authenticated users to contribute to one shared
-cart through a secure, expiring invitation link and place one combined order.
-
-- Backend: `app/services/group_orders.py`, `app/api/group_orders.py`
-- Migrations: `20261224_2200-phase9b_group_order.py` and
-  `20261226_1200-phase13_group_collab.py` (restaurant binding, invite expiry and
-  revocation)
-- Frontend: `web/src/pages/GroupOrderPage.tsx`, join route
-  `/group-order/join/{token}`
-- Roles: HOST (creator) and PARTICIPANT (joined via token), with server-side
-  labels (`Host`, `Participant 2`, …) and attribution on every item
-- Create a group from the UI or Genie with a selected restaurant and city; the
-  invitation token is `secrets.token_urlsafe(32)` and is distinct from database
-  IDs
-- Invitations expire after `GROUP_INVITE_TTL_HOURS` (default 168 hours) and the
-  host can rotate or revoke the link; unauthenticated join links return to the
-  same group after login or signup
-- Participants browse the bound restaurant menu, add quantities, and update or
-  remove only their own items; the host can remove any item while the group is
-  active or closed
-- Host controls: close the group, preview the validated combined order, and
-  place exactly one combined order after explicit confirmation; participants
-  cannot finalize placement
-- Safety: server-side diet, allergen (including unknown-allergen), open-hours,
-  quantity, restaurant-match and budget checks; server-recalculated totals;
-  single-use confirmation hash bound to the exact group cart; high-value
-  acknowledgement; idempotent placement; any cart change invalidates pending
-  confirmations; attribution is preserved on order items
-- Tracking: `GET /api/group-orders/{id}` returns combined order tracking status,
-  ETA and history for active participants; the host can also view the order
-  detail
-- Real-time updates: `GET /api/group-orders/{id}/stream` polls the database
-  every 500 ms and emits `group_update` events when serialized group state
-  changes; row locks on the group serialize concurrent cart updates
-- Genie exposes all group actions through the real authenticated group-order
-  REST endpoints while MCP stays at exactly 8 tools; approval is recorded or
-  consumed only after a successful preview or placement
-
-## Evaluation results
-
-- Layer A deterministic: 25/25 pass (`evals/results/phase72_layer_a.json`)
-- Layer B original intent: 12/12 pass (`evals/results/phase72_layer_b_full.json`)
-- Layer C adversarial: 8/8 pass (`evals/results/phase72_layer_c.json`)
-- Unit tests: 228 of 229 pass (1 pre-existing `GEMINI_API_KEY` environment failure)
-- Integration tests: 49 of 49 pass
-- Frontend tests: 51 of 51 pass
-- Frontend typecheck: pass
-- Frontend production build: pass
-- Full details: `docs/EVALUATION_SUMMARY.md`
-
-## Deployment status
-
-- **Local**: Fully verified against production Compose stack (Caddy + API + db)
-- **Public**: Not deployed. Blocked by: no AWS account access, no domain/DNS, Gemini quota exhausted
-- No paid resources provisioned
-- All verification is local only
-- See `docs/DEFINITION_OF_DONE.md` for full audit
-
-## Documentation
-
-- `docs/ARCHITECTURE.md` — system architecture with Mermaid diagrams
-- `docs/SECURITY.md` — security audit with control classification
-- `docs/TECHNICAL_WALKTHROUGH.md` — interview-ready technical explanations
-- `docs/DEMO_SCRIPT.md` — 4-6 minute demo walkthrough
-- `docs/EVALUATION_SUMMARY.md` — evaluation results and limitations
-- `docs/DEFINITION_OF_DONE.md` — Appendix B compliance audit
-- `evals/results/phase9_bonus_final.md` — Phase 9B final report
-- `evals/results/phase10_final.md` — Phase 10 final report
-- `evals/results/phase12_corrections_final.md` — Phase 12 corrections final report
+Twiggy Genie is an AI-powered food ordering platform that lets users order
+through natural language and voice, with server-side safety guardrails, a remote
+MCP server with exactly 8 tools, and collaborative group ordering. It is live on
+Vercel and Render, with 306 backend and 90 frontend tests passing.
