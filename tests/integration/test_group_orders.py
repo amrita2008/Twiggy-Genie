@@ -910,9 +910,7 @@ async def test_invite_rotation_revocation_and_expiry(
     assert join_revoked.status_code == 410
     assert join_revoked.json()["error"]["code"] == "INVITATION_REVOKED"
 
-    fresh = await app_client.post(
-        f"/api/group-orders/{group_id}/invite", headers=_auth(host_token)
-    )
+    fresh = await app_client.post(f"/api/group-orders/{group_id}/invite", headers=_auth(host_token))
     assert fresh.status_code == 200, fresh.text
     fresh_token = fresh.json()["token"]
     await execute_update(
@@ -927,9 +925,7 @@ async def test_invite_rotation_revocation_and_expiry(
     assert join_expired.status_code == 410
     assert join_expired.json()["error"]["code"] == "INVITATION_EXPIRED"
 
-    final = await app_client.post(
-        f"/api/group-orders/{group_id}/invite", headers=_auth(host_token)
-    )
+    final = await app_client.post(f"/api/group-orders/{group_id}/invite", headers=_auth(host_token))
     assert final.status_code == 200
     final_token = final.json()["token"]
     await _close_group(app_client, host_token, group_id)
@@ -946,9 +942,7 @@ async def test_participant_attribution_and_host_removal_authorization(
 ) -> None:
     env = await _setup_two_member_group(app_client, postgres_url, price=120)
     host_item = await _add_item(app_client, env["host_token"], env["group_id"], env["dish_id"], 2)
-    guest_item = await _add_item(
-        app_client, env["guest_token"], env["group_id"], env["dish_id"], 1
-    )
+    guest_item = await _add_item(app_client, env["guest_token"], env["group_id"], env["dish_id"], 1)
 
     view = await app_client.get(
         f"/api/group-orders/{env['group_id']}", headers=_auth(env["guest_token"])
@@ -1020,9 +1014,7 @@ async def test_group_add_enforces_diet_allergen_and_unknown_allergen(
         ),
     )
 
-    _, allergic_token = await _signup_with_token(
-        app_client, diet="veg", allergens=["peanut"]
-    )
+    _, allergic_token = await _signup_with_token(app_client, diet="veg", allergens=["peanut"])
     allergic_group = await _create_group(app_client, allergic_token)
     allergic_id = str(allergic_group["group_order_id"])
     peanut = await app_client.post(
@@ -1065,12 +1057,8 @@ async def test_cart_change_after_approval_invalidates_confirmation(
     app_client: AsyncClient, postgres_url: str
 ) -> None:
     env = await _setup_two_member_group(app_client, postgres_url, price=100)
-    first_item = await _add_item(
-        app_client, env["host_token"], env["group_id"], env["dish_id"], 1
-    )
-    second_item = await _add_item(
-        app_client, env["host_token"], env["group_id"], env["dish_id"], 1
-    )
+    first_item = await _add_item(app_client, env["host_token"], env["group_id"], env["dish_id"], 1)
+    second_item = await _add_item(app_client, env["host_token"], env["group_id"], env["dish_id"], 1)
     assert first_item != second_item
     await _close_group(app_client, env["host_token"], env["group_id"])
     preview = await _preview(app_client, env["host_token"], env["group_id"])
@@ -1102,9 +1090,7 @@ async def test_cart_change_after_approval_invalidates_confirmation(
     fresh = await _preview(app_client, env["host_token"], env["group_id"])
     assert fresh["confirmation_id"] != preview["confirmation_id"]
     assert fresh["total_inr"] == 100
-    placed = await _place(
-        app_client, env["host_token"], env["group_id"], fresh["confirmation_id"]
-    )
+    placed = await _place(app_client, env["host_token"], env["group_id"], fresh["confirmation_id"])
     assert placed.status_code == 200, placed.text
     assert placed.json()["total_inr"] == 100
     assert len(placed.json()["items"]) == 1
@@ -1116,10 +1102,7 @@ async def test_concurrent_group_cart_updates_do_not_overwrite(
     env = await _setup_two_member_group(app_client, postgres_url, price=100)
     tokens = [env["host_token"], env["guest_token"], env["host_token"], env["guest_token"]]
     item_ids = await asyncio.gather(
-        *[
-            _add_item(app_client, token, env["group_id"], env["dish_id"], 1)
-            for token in tokens
-        ]
+        *[_add_item(app_client, token, env["group_id"], env["dish_id"], 1) for token in tokens]
     )
     assert len(set(item_ids)) == 4
     group = await app_client.get(

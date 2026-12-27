@@ -90,9 +90,7 @@ async def test_updated_preferences_change_search_and_checkout_checks(
     blocked_diet = await app_client.post("/api/cart/items", json={"dish_id": dairy_veg})
     assert blocked_diet.status_code == 403
     assert blocked_diet.json()["error"]["code"] == "DIET_CONFLICT"
-    blocked_allergen = await app_client.post(
-        "/api/cart/items", json={"dish_id": peanut_vegan}
-    )
+    blocked_allergen = await app_client.post("/api/cart/items", json={"dish_id": peanut_vegan})
     assert blocked_allergen.status_code == 403
     assert blocked_allergen.json()["error"]["code"] == "ALLERGEN_CONFLICT"
 

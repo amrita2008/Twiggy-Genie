@@ -91,9 +91,7 @@ def _capture_token(reset_url: str) -> str:
 
 
 async def test_reset_requires_email_configuration(app_client: AsyncClient) -> None:
-    response = await app_client.post(
-        "/api/auth/forgot-password", json={"email": _unique_email()}
-    )
+    response = await app_client.post("/api/auth/forgot-password", json={"email": _unique_email()})
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "EMAIL_NOT_CONFIGURED"
 
@@ -286,9 +284,7 @@ async def test_password_reset_endpoints_are_rate_limited(
                 "/api/auth/forgot-password", json={"email": _unique_email()}
             )
             assert response.status_code == 200
-        blocked = await client.post(
-            "/api/auth/forgot-password", json={"email": _unique_email()}
-        )
+        blocked = await client.post("/api/auth/forgot-password", json={"email": _unique_email()})
         assert blocked.status_code == 429
         assert blocked.json()["error"]["code"] == "RATE_LIMITED"
         assert int(blocked.headers["retry-after"]) >= 1

@@ -236,9 +236,7 @@ async def revoke_group_invite(
     auth: CurrentAuth,
     settings: AppSettings,
 ) -> dict[str, Any]:
-    return await group_order_service.revoke_group_invite(
-        session, settings, group_id, auth.user_id
-    )
+    return await group_order_service.revoke_group_invite(session, settings, group_id, auth.user_id)
 
 
 @router.post("/api/group-orders/{group_id}/items", response_model=dict)

@@ -75,9 +75,7 @@ def next_opening_at(
     """
     if opens_at is None or closes_at is None:
         return None
-    current = (
-        datetime.now(KOLKATA_TZ) if now is None else _as_utc(now).astimezone(KOLKATA_TZ)
-    )
+    current = datetime.now(KOLKATA_TZ) if now is None else _as_utc(now).astimezone(KOLKATA_TZ)
     if is_within_hours(opens_at, closes_at, now=current):
         return None
     candidate = datetime.combine(current.date(), opens_at, tzinfo=KOLKATA_TZ)

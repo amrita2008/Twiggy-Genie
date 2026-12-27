@@ -40,9 +40,7 @@ def _send_message(settings: Settings, message: EmailMessage) -> None:
     context = ssl.create_default_context()
     secret = password.get_secret_value()
     if settings.smtp_use_ssl:
-        with smtplib.SMTP_SSL(
-            host, settings.smtp_port, timeout=10, context=context
-        ) as server:
+        with smtplib.SMTP_SSL(host, settings.smtp_port, timeout=10, context=context) as server:
             server.login(username, secret)
             server.send_message(message)
         return

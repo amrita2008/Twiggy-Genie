@@ -64,9 +64,10 @@ def test_next_opening_for_normal_and_overnight_windows() -> None:
         time(10, 0), time(23, 0), now=datetime(2026, 1, 1, 3, 30, tzinfo=UTC)
     ) == datetime.fromisoformat("2026-01-01T10:00:00+05:30")
     # 01:00 IST is inside 18:00-02:00, so no next opening is needed.
-    assert next_opening_at(
-        time(18, 0), time(2, 0), now=datetime(2026, 1, 1, 19, 30, tzinfo=UTC)
-    ) is None
+    assert (
+        next_opening_at(time(18, 0), time(2, 0), now=datetime(2026, 1, 1, 19, 30, tzinfo=UTC))
+        is None
+    )
     # 03:00 IST after an overnight window -> same day 18:00 IST.
     assert next_opening_at(
         time(18, 0), time(2, 0), now=datetime(2026, 1, 1, 21, 30, tzinfo=UTC)

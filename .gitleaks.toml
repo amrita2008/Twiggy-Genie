@@ -14,3 +14,13 @@ regexes = [
     '''twiggy:test-password''',
     '''twiggy:ci-test-password''',
 ]
+
+[[allowlists]]
+description = "README documents the password reset flow; not a secret"
+paths = [
+    '''^README\.md$''',
+]
+regexTarget = "line"
+regexes = [
+    '''password reset flow, preferences''',
+]

@@ -143,9 +143,7 @@ async def forgot_password(
     session: DbSession,
     settings: AppSettings,
 ) -> PasswordResetRequestResponse:
-    await password_reset_service.request_password_reset(
-        session, settings, email=str(payload.email)
-    )
+    await password_reset_service.request_password_reset(session, settings, email=str(payload.email))
     return PasswordResetRequestResponse(
         status="ok", message=password_reset_service.GENERIC_RESET_MESSAGE
     )

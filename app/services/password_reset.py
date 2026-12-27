@@ -15,9 +15,7 @@ from app.db.models import ApiToken, PasswordResetToken, User
 from app.errors import AppError
 from app.services import email as email_service
 
-GENERIC_RESET_MESSAGE = (
-    "If an account exists for this email, we have sent a password reset link."
-)
+GENERIC_RESET_MESSAGE = "If an account exists for this email, we have sent a password reset link."
 
 
 def _invalid_reset_token() -> AppError:

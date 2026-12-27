@@ -195,15 +195,12 @@ async def search_restaurants(
     next_openings = [
         opening
         for _sort_key, _result, is_open, restaurant in matched
-        if not is_open
-        and (opening := next_opening_for_restaurant(restaurant, now=now)) is not None
+        if not is_open and (opening := next_opening_for_restaurant(restaurant, now=now)) is not None
     ]
     next_opening = min(next_openings) if next_openings else None
 
     visible = [
-        result
-        for _sort_key, result, is_open, _restaurant in matched
-        if include_closed or is_open
+        result for _sort_key, result, is_open, _restaurant in matched if include_closed or is_open
     ]
     results = visible[offset : offset + limit]
     return {
