@@ -71,6 +71,8 @@ class Settings(BaseSettings):
     session_ttl_hours: int = Field(default=168, ge=1, le=8760)
     eval_token_ttl_hours: int = Field(default=24, ge=1, le=8760)
     eval_token_enabled: bool = False
+    # When enabled, all order-placement paths are blocked (evaluation/sandbox mode).
+    evaluation_mode: bool = False
     sim_speed: float = Field(default=20.0, gt=0, le=10000)
     high_value_threshold_inr: int = Field(default=2000, ge=1)
     confirmation_ttl_min: int = Field(default=5, ge=1, le=60)

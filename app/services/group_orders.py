@@ -137,9 +137,7 @@ def _invite_payload(group: GroupOrder, settings: Settings) -> dict[str, Any]:
     }
 
 
-def _restaurant_payload(
-    restaurant: Restaurant | None, *, now: datetime
-) -> dict[str, Any] | None:
+def _restaurant_payload(restaurant: Restaurant | None, *, now: datetime) -> dict[str, Any] | None:
     if restaurant is None:
         return None
     return {
@@ -188,9 +186,7 @@ async def _participant_rows(
     )
 
 
-async def _invalidate_group_confirmations(
-    session: AsyncSession, group: GroupOrder
-) -> None:
+async def _invalidate_group_confirmations(session: AsyncSession, group: GroupOrder) -> None:
     """Invalidate every unused group confirmation after any cart change."""
     group.pending_confirmation_id = None
     await session.flush()
@@ -307,9 +303,7 @@ async def _tracking_payload(
 ) -> dict[str, Any] | None:
     if group.status != "placed" or order is None:
         return None
-    payload = await orders_service._build_order_payload(
-        session, order, settings, now=now
-    )
+    payload = await orders_service._build_order_payload(session, order, settings, now=now)
     return {
         "order_id": order.id,
         "status": payload["status"],
@@ -346,9 +340,7 @@ async def _build_group_state(
                 "dish_name": dish.name,
                 "qty": item.qty,
                 "added_by_user_id": item.user_id,
-                "added_by_label": (
-                    labels.get(item.user_id) if item.user_id is not None else None
-                ),
+                "added_by_label": (labels.get(item.user_id) if item.user_id is not None else None),
                 "unit_price_inr": dish.price_inr,
                 "line_total_inr": dish.price_inr * item.qty,
                 "spice_level": dish.spice_level,
@@ -364,9 +356,7 @@ async def _build_group_state(
     if group.status == "placed":
         existing_order = await _existing_group_order(session, group.id)
     invite = _invite_payload(group, settings) if group.host_user_id == user_id else None
-    tracking = await _tracking_payload(
-        session, settings, group, existing_order, now=now
-    )
+    tracking = await _tracking_payload(session, settings, group, existing_order, now=now)
     return {
         "group_order_id": group.id,
         "status": group.status,
@@ -503,9 +493,7 @@ async def get_group_order(
     """Get group order details for a participant."""
     group = await _get_group(session, group_id)
     await _require_participant(session, group_id, user_id)
-    state = await _build_group_state(
-        session, settings, group, user_id, now=_as_utc(now)
-    )
+    state = await _build_group_state(session, settings, group, user_id, now=_as_utc(now))
     if state.get("tracking") is not None:
         await session.commit()
     return state
@@ -524,9 +512,7 @@ async def track_group_order(
     if group is None:
         raise errors.not_found("Group order not found")
     await _require_participant(session, group_id, user_id)
-    state = await _build_group_state(
-        session, settings, group, user_id, now=_as_utc(now)
-    )
+    state = await _build_group_state(session, settings, group, user_id, now=_as_utc(now))
     if state.get("tracking") is not None:
         await session.commit()
     return state
@@ -1056,6 +1042,8 @@ async def place_group_order(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Atomically place a closed group order after explicit organizer approval."""
+    if settings.evaluation_mode:
+        raise errors.evaluation_order_blocked()
     current = _as_utc(now)
     try:
         group = await _lock_group(session, group_id)
@@ -1283,9 +1271,7 @@ async def stream_group_events(
                             "name": dish.name,
                             "qty": item.qty,
                             "user_id": str(item.user_id) if item.user_id else None,
-                            "added_by_label": (
-                                labels.get(item.user_id) if item.user_id else None
-                            ),
+                            "added_by_label": (labels.get(item.user_id) if item.user_id else None),
                             "unit_price_inr": dish.price_inr,
                             "line_total_inr": dish.price_inr * item.qty,
                         }

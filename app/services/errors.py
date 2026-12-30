@@ -137,6 +137,14 @@ def budget_exceeded(budget_inr: int, total_inr: int, amount_over_inr: int) -> Ap
     )
 
 
+def evaluation_order_blocked() -> AppError:
+    return AppError(
+        "EVALUATION_ORDER_BLOCKED",
+        "Order placement is blocked in evaluation mode",
+        status_code=403,
+    )
+
+
 def order_not_cancellable() -> AppError:
     return AppError(
         "ORDER_NOT_CANCELLABLE",
